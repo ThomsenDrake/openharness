@@ -111,11 +111,11 @@ static atomic_bool s_updating, s_painted;   // a firmware image is being written
 static char s_ota_from[24], s_ota_to[24];   // the update screen's versions, set at its begin
 static char s_updated[24];                  // "Updated to X": set by pro_app_note_update, shown (3 s) once the cable is up
 static atomic_uint s_last_activity;
-// The `frames` line (frame_stats.h). s_touch_ms, under the lock: the first touch that changed the scene since it was last
+// The `frames` line (frame_stats.h). s_touch_us, under the lock: the first touch that changed the scene since it was last
 // drawn (0 none). The render task's own: the screen and that touch of the scene it drew last, and the window.
-static uint32_t s_touch_ms;
+static int64_t s_touch_us;
 static const char *s_shown = "other";
-static uint32_t s_shown_touch_ms;
+static frame_touch_t s_shown_touch;
 static frame_stats_t s_frames;
 
 static uint32_t ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
@@ -976,12 +976,13 @@ bool pro_app_touch(bool down, int x, int y)
     }
     pod_ui_scroll_sink(&s_pod, scroll_emit, NULL, false);   // before every contact (P5); no reversed setting on the Pro
     bool redraw = false;
-    const uint32_t now = ms();
+    const int64_t now_us = esp_timer_get_time();
+    const uint32_t now = (uint32_t)(now_us / 1000);
     const bool was_dirty = s_dirty;
     const pod_out_t fx = pod_ui_touch(&s_pod, down, x, y, now, &redraw);
     if (redraw) change();
     settle(fx);
-    if (!s_touch_ms && (redraw || (s_dirty && !was_dirty))) s_touch_ms = now;   // touch to glass: from a touch that changed the scene
+    if (!s_touch_us && (redraw || (s_dirty && !was_dirty))) s_touch_us = now_us;   // touch to glass: from a touch that changed the scene
     leave();
     flush_scroll();
     return true;
@@ -1131,18 +1132,30 @@ uint32_t pro_app_next_wake_ms(void)
     return wake;
 }
 
+static uint32_t us_since(int64_t from, int64_t to) { return to > from ? (uint32_t)(to - from) : 0; }
+
 bool pro_app_take_scene(ht_scene_t *scene)
 {
     bool fresh = false;
+    const int64_t asked = esp_timer_get_time();
     pro_app_lock();
+    const int64_t got = esp_timer_get_time();
     if (s_dirty) {   // R9; the hits stay in s_pod.frame for the touch task
         s_dirty = false;
         ht_scene_clear(scene, ht_rgb(HT_THEME_CANVAS));
         s_pod.frame.mic_level = (int)pro_rec_level();   // the Pets voice wave
         pod_ui_render(&s_pod, scene, ms());
         s_shown = pod_ui_screen_name(&s_pod);
-        s_shown_touch_ms = s_touch_ms;
-        s_touch_ms = 0;
+        // Where the touch's time went before the paint (#5491). A touch that took the lock after `asked` has no wait:
+        // its own handling is then in the lock wait.
+        s_shown_touch = (frame_touch_t){0};
+        if (s_touch_us) {
+            s_shown_touch.ms = (uint32_t)(s_touch_us / 1000);
+            s_shown_touch.wait_us = us_since(s_touch_us, asked);
+            s_shown_touch.lock_us = us_since(asked, got);
+            s_shown_touch.build_us = us_since(got, esp_timer_get_time());
+        }
+        s_touch_us = 0;
         fresh = true;
     }
     pro_app_unlock();
@@ -1175,11 +1188,14 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     uint32_t bad = 0, unknown = 0;
     pro_cable_counters(&bad, &unknown);
     // The host watches this line while the renderer is alive, including while asleep.
-    ESP_LOGI(TAG, "alive up=%lus heap=%u/%u psram=%u touches=%lu read_fails=%lu touch_reads=%lu touch_read_timeouts=%lu touch_read_max_ms=%lu frames=%lu raster_max_us=%lu frame_max_us=%lu stack_free=%u muted=%d isr_rx=%lu ring_drop=%lu seq_gaps=%lu link_rx=%lu link_frames=%lu link_corrupt=%lu link_discarded=%lu link_dropped_logs=%lu link_expired=%lu link_expired_late=%lu link_tx_shed=%lu link_tx_dropped=%lu link_away_max_ms=%lu msg_bad=%lu msg_unknown=%lu%s%s",
+    ESP_LOGI(TAG, "alive up=%lus heap=%u/%u psram=%u touches=%lu read_fails=%lu touch_reads=%lu touch_read_timeouts=%lu touch_read_max_ms=%lu touch_press_n=%lu touch_press_avg_us=%lu touch_press_max_us=%lu touch_held_reads_per_s=%lu frames=%lu raster_max_us=%lu frame_max_us=%lu stack_free=%u muted=%d isr_rx=%lu ring_drop=%lu seq_gaps=%lu link_rx=%lu link_frames=%lu link_corrupt=%lu link_discarded=%lu link_dropped_logs=%lu link_expired=%lu link_expired_late=%lu link_tx_shed=%lu link_tx_dropped=%lu link_away_max_ms=%lu msg_bad=%lu msg_unknown=%lu%s%s",
              (unsigned long)(now / 1000), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
              (unsigned long)touch.presses, (unsigned long)touch.read_failures, (unsigned long)reads.reads,
-             (unsigned long)reads.timeouts, (unsigned long)reads.read_max_ms, (unsigned long)frames,
+             (unsigned long)reads.timeouts, (unsigned long)reads.read_max_ms, (unsigned long)reads.press_n,
+             (unsigned long)(reads.press_n ? reads.press_sum_us / reads.press_n : 0), (unsigned long)reads.press_max_us,
+             (unsigned long)(reads.held_sum_us ? (uint64_t)reads.held_n * 1000000u / reads.held_sum_us : 0),
+             (unsigned long)frames,
              (unsigned long)raster_max_us, (unsigned long)frame_max_us,
              (unsigned)uxTaskGetStackHighWaterMark(NULL), (int)pro_settings_muted(),
              (unsigned long)link.isr_rx, (unsigned long)link.ring_drop, (unsigned long)pro_cable_seq_gaps(),
@@ -1230,7 +1246,7 @@ static void render_task(void *arg)
                 if (frame_us > frame_max_us) frame_max_us = frame_us;
                 frames++;
                 frame_stats_t done;
-                if (frame_stats_frame(&s_frames, s_shown, ms(), raster_us, frame_us, pushed_px, fresh ? s_shown_touch_ms : 0, &done)) frames_log(&done);
+                if (frame_stats_frame(&s_frames, s_shown, ms(), raster_us, frame_us, pushed_px, fresh ? s_shown_touch : (frame_touch_t){0}, &done)) frames_log(&done);
             }
             front ^= 1;
             painted = true;

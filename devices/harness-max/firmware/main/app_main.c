@@ -18,6 +18,7 @@
 #include "pro_display.h"
 #include "sys/config_store.h"
 #include "sys/fw_update.h"
+#include "pro_hold.h"
 #include "sys/last_words.h"
 
 #include "esp_chip_info.h"
@@ -51,6 +52,8 @@ void app_main(void)
     const bool held = board_max_hold_coprocessor();   // the unused coprocessor stays in reset from the first instant
     board_max_hold_amp();   // the speaker off until a chime raises it; audio_beep_init checks the pin (max_audio.c)
     last_words_boot();   // before the first log line, so the previous boot's ring is read, not overwritten
+    // The boot-loop guard (#5470), before anything that could be what keeps crashing: boot.fallback does not return.
+    const bool hold = fw_boot_guard() == BG_HOLD;
     board_max_describe(held);
     describe_chip();
     config_store_init();   // the stored brightness, and the settings pro_cable reports
@@ -64,6 +67,10 @@ void app_main(void)
     }
 
     pro_display_init();
+    if (hold) {   // no image to fall back to: one plain line, no app, until a power-on clears the count
+        pro_hold_line("Restart failed. Unplug and plug in.");
+        for (;;) vTaskDelay(portMAX_DELAY);
+    }
     // The recorder's ring, tasks and mic while the heap is whole and no task can reach it, where the Pro starts them.
     if (!pro_voice_init()) ESP_LOGE(TAG, "recorder not started");
     audio_beep_init();   // the chime's DAC half and task; on failure it logs once and audio_beep stays a no-op

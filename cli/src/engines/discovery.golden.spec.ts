@@ -43,7 +43,7 @@ const OWNERSHIP: AgentCommandOwnershipSnapshot = {
   agentCandidates: [], cursorAgentCandidates: [], grokCandidates: [],
 }
 const ENGINE_PATHS = ['CLAUDE_PATH', 'CURSOR_PATH', 'OPENCODE_PATH', 'PI_PATH', 'HERMES_PATH', 'COMMANDCODE_PATH', 'DEVIN_PATH', 'MUSE_PATH',
-  'AMP_PATH', 'KILO_PATH', 'GROK_PATH', 'AGY_PATH', 'COPILOT_PATH'] as const
+  'AMP_PATH', 'KILO_PATH', 'GROK_PATH', 'AGY_PATH', 'COPILOT_PATH', 'VIBE_PATH'] as const
 const config = env as unknown as Record<string, string | undefined>
 const saved: Record<string, string | undefined> = {}
 let root = ''

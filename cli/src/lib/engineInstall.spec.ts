@@ -22,6 +22,7 @@ const OFFICIAL_COMMANDS = {
   agy: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
   copilot: 'npm install -g @github/copilot',
   openclaw: 'npm install -g openclaw',
+  vibe: 'curl -LsSf https://mistral.ai/vibe/install.sh | bash',
 } as const
 
 describe('ENGINE_INSTALL', () => {

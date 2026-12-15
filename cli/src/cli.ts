@@ -74,7 +74,7 @@ import { ensureHarnessGrid, type EnsureStatus } from './lib/gridEnsure.js'
 import { passThroughToGridLogout } from './lib/gridLogout.js'
 import { warnIfGridSignInRemains } from './lib/gridCredentials.js'
 import { gridExec } from './lib/gridExec.js'
-import { ENGINE_CLI_COMMANDS, PROCESS_ENGINES } from './lib/engineBin.js'
+import { ENGINE_CLI_COMMANDS, engineNearby, PROCESS_ENGINES } from './lib/engineBin.js'
 import { SESSION_SEARCH_FILE, searchCommand } from './lib/sessionSearch/command.js'
 import { dshCommand, dshUsage } from './dsh/command.js'
 import { ApiConnections } from './lib/apiConnections.js'
@@ -3236,6 +3236,8 @@ switch (cmd) {
       codexHome: env.CODEX_HOME,
       codex: () => codexInstalled() !== null,
       codexIn: codexRunIn,
+      vibeHome: env.VIBE_HOME,
+      vibe: () => engineNearby('vibe') !== null,
       vscode: vscodeExtensionDeps,
       orca: orcaPluginRun,
       env: process.env,

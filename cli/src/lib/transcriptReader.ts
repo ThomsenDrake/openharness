@@ -21,6 +21,7 @@ import { GrokNormalizer } from '../engines/grok/normalizer.js'
 import { MuseNormalizer } from '../engines/muse/normalizer.js'
 import { PiNormalizer } from '../engines/pi/normalizer.js'
 import { OmpNormalizer } from '../engines/omp/normalizer.js'
+import { VibeNormalizer } from '../engines/vibe/normalizer.js'
 
 export type LineNormalizer = (line: string) => LiveEvent[]
 
@@ -57,6 +58,7 @@ export function lineNormalizer(engine: string, sessionId: string): LineNormalize
     case 'copilot': return kept(ingestWith(new CopilotNormalizer()), copilotOwnLine)
     case 'pi': return ingestWith(new PiNormalizer('live'))
     case 'omp': return ingestWith(new OmpNormalizer('live'))
+    case 'vibe': return ingestWith(new VibeNormalizer('live'))
     case 'commandcode': return ingestWith(new CommandCodeNormalizer('live'))
     default: return null
   }

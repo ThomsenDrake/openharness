@@ -48,6 +48,7 @@ import { CLAUDE_SESSION_ID, devicesPipe, devicesRecordPath } from '../devices/li
 import { NOTICE_USAGE, runNotice } from '../devices/notice.js'
 import { type OrcaPluginDeps, type OrcaPluginRun, orcaRemove, orcaSetUp, orcaStatus } from '../devices/orcaPlugin.js'
 import { vscodeDisable, vscodeEnable, vscodeStatus, type VscodeChange, type VscodeEditor, type VscodeExtensionDeps } from '../devices/vscodeExtension.js'
+import { runVibeCommand } from '../devices/vibeCommand.js'
 import { heldAs, notOver, TURN_WAIT_MS } from '../lib/engineCommand.js'
 import { listed as asListed, notRecorded } from '../lib/engineLines.js'
 import { engineRuns, failureCode, type RunningCommand } from '../lib/engineRuns.js'
@@ -72,6 +73,9 @@ export const DEVICE_USAGE = `Harness device (with a dial plugged in, Claude Code
   harness device codex status [--json]   whether the dial is on for Codex
   harness device codex enable            set Codex up again: the plugin and the dial skill in its homes
   harness device codex disable           remove the plugin and the dial skill; Harness leaves them removed
+  harness device vibe status [--json]    whether the dial is on for Mistral Vibe
+  harness device vibe enable             set Mistral Vibe up: hooks in hooks.toml and the dial skill
+  harness device vibe disable            remove Harness hooks and the dial skill from Mistral Vibe
   harness device vscode enable           set VS Code up again: Harness's extension in it
   harness device vscode disable          remove Harness's extension; Harness leaves it removed
   harness device cursor enable           set Cursor up again: Harness's extension in it
@@ -105,6 +109,8 @@ export interface DeviceDeps {
   codex(): boolean
   /** Codex pointed at [home], on that child alone: run only by `codex enable` and `disable`, for the plugin. */
   codexIn(home: string): ClaudeRun | null
+  vibeHome?: string
+  vibe?: () => boolean
   /** What an editor's words read and run: asked for only by `vscode|cursor status`, `enable` and `disable`. */
   vscode(editor: VscodeEditor): VscodeExtensionDeps
   /** Orca's CLI and the plugin's files cli.js carries: asked for only by `orca status`, `enable` and `disable`. */
@@ -138,6 +144,21 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
   if (words.length <= 3 && words[0] === 'claude' && words[1] === 'attach') return attachSession(words[2] ?? '', deps)
   if (words.length === 2 && (words[0] === 'orca' || words[0] === 'vscode') && words[1] === 'link') return devicesLink(deps)
   if (words.length === 2 && words[0] === 'codex') return codexCommand(words[1], json, deps)
+  if (words.length === 2 && words[0] === 'vibe') {
+    const code = await runVibeCommand(words[1], json, {
+      dataDir: deps.dataDir,
+      platform: deps.platform,
+      vibeHome: deps.vibeHome ?? join(deps.home, '.vibe'),
+      installed: deps.vibe ?? (() => false),
+      stdin: deps.stdin,
+      tell: deps.tell,
+      out: deps.out,
+      err: deps.err,
+    })
+    if (code >= 0) return code
+    deps.err(DEVICE_USAGE)
+    return 1
+  }
   if (words.length === 2 && (words[0] === 'vscode' || words[0] === 'cursor')) return vscodeCommand(words[0], words[1], json, deps)
   if (words.length === 2 && words[0] === 'orca') return orcaCommand(words[1], json, deps)
   const verb = words.length === 2 && words[0] === 'claude' ? words[1] : null

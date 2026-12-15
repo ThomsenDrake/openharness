@@ -119,6 +119,29 @@ When the person must choose among options, never pick for them in an act that ca
 - Close a card with \`harness device notify --done <id>\` when its need is answered, done some other way, or no longer needed (\`--list\` shows your open cards). A message from another agent or session is not the person's answer.
 `
 
+const VIBE_SKILL_MARKER = `${MARKER_START} Remove it with harness device vibe disable.`
+
+export const VIBE_DIAL_SKILL = `---
+name: dial
+description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}
+${VIBE_SKILL_MARKER}
+---
+
+The person has a Harness dial on their desk. It tells them an agent needs them, so they never have to ask.
+
+Before you end a turn that leaves the person something to decide, answer, do or give, run this once for each need:
+
+    harness device notify "<the ask>" --suggest "<your recommendation, a few words>" --proceeding   (or --waiting)
+
+Ring every such turn, a short one too, and also when the person has just written to you: Harness decides whether the dial sounds.
+
+- \`--waiting\`: irreversible, public, paid, needs their sign-in/role, or an urgent problem only they can fix.
+- \`--proceeding\`: the task leaves a value or rule open and you can build with your pick and say where to change it.
+- Never for finished work, progress, or an offer of more work.
+- Open with the ask itself, under 100 letters, with options named. Never put a secret, token, password or file content in the line.
+- In your answer, write the whole ask. Close a card with \`harness device notify --done <id>\` when its need is answered or no longer needed (\`--list\` shows your open cards).
+`
+
 /** Each engine's text, as its own eval measured it. Codex keeps the text it ships until the Codex half of #4883 passes
  *  its held-out; its text changes in that later pull request. */
 export const DIAL_SKILLS: Record<DialEngine, string> = {
@@ -126,11 +149,17 @@ export const DIAL_SKILLS: Record<DialEngine, string> = {
   codex: CODEX_SKILL,
 }
 
+export type SkillTargetEngine = DialEngine | 'vibe'
+
 export const DIAL_PLUGIN_ID = 'harness-device@openharness'
 
-const SKILL_BYTES: Record<DialEngine, Buffer> = { claude: Buffer.from(DIAL_SKILLS.claude), codex: Buffer.from(DIAL_SKILLS.codex) }
+const SKILL_BYTES: Record<SkillTargetEngine, Buffer> = {
+  claude: Buffer.from(DIAL_SKILLS.claude),
+  codex: Buffer.from(DIAL_SKILLS.codex),
+  vibe: Buffer.from(VIBE_DIAL_SKILL),
+}
 /** This release's texts: either is the one it writes, in some home. */
-const RELEASE_BYTES = [SKILL_BYTES.claude, SKILL_BYTES.codex]
+const RELEASE_BYTES = [SKILL_BYTES.claude, SKILL_BYTES.codex, SKILL_BYTES.vibe]
 /** A longer file is the person's and is never read whole. Harness's own texts stay well under it (dialSkill.spec.ts keeps
  *  them under 6 KiB): one past it, once installed, would read as the person's and never be refreshed or removed. */
 const MAX_SKILL_BYTES = 8 * 1024
@@ -222,7 +251,7 @@ export function skillsFolderOf(home: string, make: boolean, uid = ownUid(), wind
 
 /** [engine]'s text into [skills]: any other text of Harness's there, the other engine's or an older release's, is
  *  written over. */
-export function writeSkill(skills: string, engine: DialEngine): 'written' | 'same' | 'theirs' | 'failed' {
+export function writeSkill(skills: string, engine: SkillTargetEngine): 'written' | 'same' | 'theirs' | 'failed' {
   const now = held(skills, [SKILL_BYTES[engine]])
   if (now === 'same' || now === 'theirs') return now
   const folder = join(skills, 'dial')
@@ -242,7 +271,7 @@ export function writeSkill(skills: string, engine: DialEngine): 'written' | 'sam
 
 /** A recorded home: Harness's own file with other bytes than [engine]'s text is written again; one that is gone was
  *  removed by the person. */
-export function refreshSkill(skills: string, engine: DialEngine): 'updated' | 'same' | 'gone' | 'theirs' | 'failed' {
+export function refreshSkill(skills: string, engine: SkillTargetEngine): 'updated' | 'same' | 'gone' | 'theirs' | 'failed' {
   const now = held(skills, [SKILL_BYTES[engine]])
   if (now === 'none') return 'gone'
   if (now === 'same' || now === 'theirs') return now
@@ -251,7 +280,7 @@ export function refreshSkill(skills: string, engine: DialEngine): 'updated' | 's
 
 /** [engine]'s text into [folder] through a temp file, on disk before it is renamed into place: an engine, or a crash,
  *  never sees half a skill, which would read as the person's. */
-function put(folder: string, engine: DialEngine): boolean {
+function put(folder: string, engine: SkillTargetEngine): boolean {
   const temporary = join(folder, `.SKILL.md.${process.pid}.${randomUUID()}.tmp`)
   try {
     const fd = openSync(temporary, 'wx', 0o600)

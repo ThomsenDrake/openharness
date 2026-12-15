@@ -20,6 +20,7 @@ export const ENGINE_LABS: Readonly<Record<ProcessEngine, string>> = {
   agy: 'Google',
   copilot: 'GitHub',
   openclaw: 'OpenClaw',
+  vibe: 'Mistral AI',
 }
 
 /** The engine's lab; undefined for the terminal and any other word. An own-key lookup, so a word like `constructor`

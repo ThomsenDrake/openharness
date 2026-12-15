@@ -2832,7 +2832,8 @@ export class CableSession {
   private async runPetSync(): Promise<void> {
     const store = this.host.pets?.()
     if (!store || !this.petsSupported || !this.link?.isOpen || this.greetedMac === null) return
-    const plan = planPetSync(store.mapping(), [...this.petHeld], this.petOwn)
+    const mapping = store.dialMapping ? store.dialMapping() : store.mapping()
+    const plan = planPetSync(mapping, [...this.petHeld], this.petOwn)
     // A held pack the mapping names is ours from now on, so it is dropped at once if the pet changes on this link.
     for (const id of this.petHeld) if (!plan.drop.includes(id) && !plan.spare.includes(id)) this.petOwn.add(id)
     const mapKey = JSON.stringify(plan.map)
@@ -2892,7 +2893,8 @@ export class CableSession {
   private async dropSpare(): Promise<boolean> {
     const store = this.host.pets?.()
     if (!store) return false
-    const id = planPetSync(store.mapping(), [...this.petHeld], this.petOwn).spare[0]
+    const mapping = store.dialMapping ? store.dialMapping() : store.mapping()
+    const id = planPetSync(mapping, [...this.petHeld], this.petOwn).spare[0]
     if (!id) return false
     this.petHeld.delete(id)
     this.petDropSent = true

@@ -7,6 +7,7 @@ import { atomicWriteFile, atomicWriteJson, jsonObject, readState, requireState }
 import { convertPet, type ConvertedPet } from './convert.js'
 import { PACK_VERSION, encodePack } from './pack.js'
 import { PET_ROWS, PET_STATES, PetSheetError, parsePetSheet, pickPetRows, readPetSource, resolvePetRows, type PetRows, type PetSheet } from './sheet.js'
+import type { BuiltInPet } from './vibePet.js'
 
 export type PetTarget = 'all' | string // 'all', or an engine name
 export interface PetMapping {
@@ -46,7 +47,10 @@ export class PetStore {
   private pending: string[] = []
   private queue: Promise<unknown> = Promise.resolve()
 
-  constructor(private readonly dir: string) {
+  constructor(
+    private readonly dir: string,
+    private readonly builtins: Readonly<Record<string, BuiltInPet>> = {},
+  ) {
     this.mapStamp = stampOf(join(dir, 'pets.json'))
     this.map = loadMapping(join(dir, 'pets.json'))
   }
@@ -66,6 +70,21 @@ export class PetStore {
     return { all: this.map.all, engines: { ...this.map.engines } }
   }
 
+  // What a dial syncs: the user's custom mapping, plus built-in engine pets (e.g. Mistral Vibe) where neither "all"
+  // nor that engine has a custom pet and a dial PSRAM slot is free. Never writes to pets.json.
+  dialMapping(): PetMapping {
+    const map = this.mapping()
+    if (map.all !== null) return map
+    const distinct = new Set(Object.values(map.engines))
+    for (const [engine, pet] of Object.entries(this.builtins)) {
+      if (engine in map.engines || Object.keys(map.engines).length >= MAX_ENGINES) continue
+      if (!distinct.has(pet.id) && distinct.size >= MAX_PACKS) continue
+      map.engines[engine] = pet.id
+      distinct.add(pet.id)
+    }
+    return map
+  }
+
   // Distinct pack ids the mapping references, "all" first.
   mappedIds(): string[] {
     this.refresh()
@@ -76,6 +95,8 @@ export class PetStore {
   // made from the kept source on the way out (same id, other bytes), never stored beside it.
   async pack(id: string, version: number = PACK_VERSION): Promise<Buffer> {
     if (!ID_RE.test(id)) throw new PetStoreError('UNKNOWN_PET', 'That pet is not on this computer any more')
+    const builtIn = Object.values(this.builtins).find((pet) => pet.id === id)
+    if (builtIn) return builtIn.pack(version)
     let pack: Buffer
     try {
       pack = await readFile(join(this.dir, `${id}.hpet`))

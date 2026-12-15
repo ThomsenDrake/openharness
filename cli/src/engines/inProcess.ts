@@ -47,6 +47,7 @@ const MODULES = {
   pi: () => import('./pi/inProcess.js'),
   omp: () => import('./omp/inProcess.js'),
   openclaw: () => import('./openclaw/inProcess.js'),
+  vibe: () => import('./vibe/inProcess.js'),
 } satisfies Record<OtherEngine | 'screens' | 'hooks' | 'databaseHistory', () => Promise<unknown>>
 export type InProcessModules = { [Name in keyof typeof MODULES]: Awaited<ReturnType<(typeof MODULES)[Name]>> }
 

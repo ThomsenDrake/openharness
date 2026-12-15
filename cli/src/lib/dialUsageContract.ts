@@ -4,10 +4,10 @@
 
 /** ENGINES of engines/types.ts, then `other`. */
 export const DIAL_USAGE_ENGINES = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'omp', 'hermes',
-  'commandcode', 'devin', 'muse', 'amp', 'kilo', 'grok', 'agy', 'copilot', 'openclaw', 'terminal', 'other'] as const
+  'commandcode', 'devin', 'muse', 'amp', 'kilo', 'grok', 'agy', 'copilot', 'openclaw', 'vibe', 'terminal', 'other'] as const
 /** The dial's hosts (APP_IDS of cable/hosts/hostDetect.ts): `-` read as `_`, the unknown app (`terminal`) as `other`. */
 export const DIAL_USAGE_HOSTS = ['harness', 'orca', 'herdr', 'rex', 'zellij', 'tmux', 'kitty', 'wezterm', 'iterm',
-  'terminal_app', 'ghostty', 'cmux', 'vscode', 'cursor', 'warp', 'claude', 'codex', 'opencode', 'other'] as const
+  'terminal_app', 'ghostty', 'cmux', 'vscode', 'cursor', 'warp', 'claude', 'codex', 'opencode', 'vibe', 'other'] as const
 /** The apps behind the Other page, by product name only: a raw bundle id or TERM_PROGRAM stops at `unlisted`. */
 export const DIAL_OTHER_APPS = ['zed', 'alacritty', 'hyper', 'tabby', 'jetbrains', 'rio', 'wave', 'nova', 'windsurf',
   'unlisted', 'unknown'] as const

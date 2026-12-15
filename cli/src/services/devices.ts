@@ -77,7 +77,7 @@ import { ORCA_CHAT_TIMEOUT_MS, OrcaChatSource } from '../cable/hosts/orcaChatSou
 import { firstOuter, type NestedLookup } from '../cable/hosts/outer.js'
 import { readRecord } from '../cable/hosts/record.js'
 import { HostRegistry, type HostEntry } from '../cable/hosts/registry.js'
-import { appRoots, learnApps, readBundleId, readMadeBy, readProcessNames, readPtyOwner, readTtyName, readWindowsProcesses, readWindowsPtyOwner, scanLearnsApps } from '../cable/hosts/scannedApp.js'
+import { appRoots, learnApps, readBundleId, readMadeBy, readProcessNames, readPtyOwner, readTtyName, readWindowsProcesses, readWindowsPtyOwner, scanLearnsApps, scannedApps, type ProcessName } from '../cable/hosts/scannedApp.js'
 import { createScrollLines } from '../cable/hosts/scrollLines.js'
 import { pagesOf } from '../cable/hosts/select.js'
 import { createTabsAdapter, isTabApp, readTabTty, runPs, type Tab, type TabApp, type TabTty } from '../cable/hosts/tabs.js'
@@ -86,6 +86,10 @@ import { createTmuxAdapter, createTmuxNested, createTmuxOuter, tmuxPaneParts } f
 import type { HostAgent, HostAgentState, PaneTell } from '../cable/hosts/types.js'
 import { watchSocket } from '../cable/hosts/unixSocket.js'
 import { clientPid, createVscodeAdapter, createVscodeClientAdapter, termPid } from '../cable/hosts/vscode.js'
+import { createVibeAppAdapter, createVibeCliActions } from '../cable/hosts/vibeApp.js'
+import { vibeCloudOption, type VibeCloudStore } from '../cable/hosts/vibeCloudStore.js'
+import { createVibeServerClient, type VibeServerClient } from '../cable/hosts/vibeServerClient.js'
+import { VibeSource } from '../cable/hosts/vibeSource.js'
 import { readForeground, readProcessParents, vscodeStreams, type VscodeTerminal, type VscodeTerminalsDeps } from '../cable/hosts/vscodeTerminals.js'
 import { createWeztermAdapter, createWeztermTabAdapter } from '../cable/hosts/wezterm.js'
 import { createRexAdapter, createRexReads, rexBlocksRunning, rexFinder, rexPaneIds, rexPaneParts, type RexReads } from '../cable/hosts/rex.js'
@@ -103,6 +107,7 @@ import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { ReplySends } from '../cable/replySends.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
 import { PetStore } from '../cable/pets/store.js'
+import { builtInVibePet } from '../cable/pets/vibePet.js'
 import { DialLog } from '../cable/dialLog.js'
 import { DialVerdicts, greetedAsDial } from '../cable/dialPortVerdicts.js'
 import { createDialSetup } from '../cable/dialSetup.js'
@@ -142,7 +147,7 @@ import { createTally, createTierDecider, type Tier, type TierDecision, type Tier
 import { tmuxFinder } from '../lib/binaryFinder.js'
 import { VERSION } from '../version.js'
 import { createPartGuard } from './devicesGuard.js'
-import { attachHandler, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, quotaHandler, tabHandler, tabsStream, threadHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeWho, type NudgeAnswer, type NudgeAsk } from './devicesListener.js'
+import { attachHandler, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, quotaHandler, tabHandler, tabsStream, threadHandler, vibeEventHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeWho, type NudgeAnswer, type NudgeAsk } from './devicesListener.js'
 import { FLEET_FALLBACKS, FLEET_UNAVAILABLE, startFleet, type Fleet } from './fleet.js'
 import { TURN_UNANSWERED } from './fleetRouter.js'
 
@@ -211,6 +216,10 @@ export interface DevicesDeps {
   claudeAppStore?: ClaudeAppSourceDeps['store']
   /** For this service's tests: the reader of the ChatGPT app's threads (cable/hosts/codexAppThreads.ts). */
   codexAppThreads?: CodexAppSourceDeps['threads']
+  vibeHome?: string
+  vibeProcesses?: () => Promise<readonly ProcessName[]>
+  vibeCloudStore?: Pick<VibeCloudStore, 'there' | 'read'>
+  vibeServer?: VibeServerClient
   /** For this service's tests: the watch on the Claude app's store and the ChatGPT app's Codex home; `watchNearest`
    *  (cable/hosts/folderWatch.ts) by default. */
   watchStore?: (folders: readonly string[], changed: (file?: string) => void) => () => void
@@ -588,7 +597,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // implementation of any of those is a second set of bugs.
   let revision = 0
   // Built before the cable starts: a dial's first hello may read the mapping.
-  const pets = new PetStore(deps.petsDir ?? join(env.HARNESS_DEVICES_DIR, 'pets'))
+  const pets = new PetStore(deps.petsDir ?? join(env.HARNESS_DEVICES_DIR, 'pets'), { vibe: builtInVibePet() })
   // The assistant's latest paragraph per agent, as the processing cards carry it; gone when the turn ends.
   const latestUpdate = new Map<string, string>()
   // ── the agents outside a pane ──────────────────────────────────────────────────────────────────────
@@ -866,6 +875,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     show: (pane, agentId) => { codexSwitches.note(pane.id); return codexApp.show(pane, agentId) },
     focus: (pane) => { codexSwitches.note(pane.id); return codexApp.focus(pane) } })
   const codexPane = (threadId: string): Pane => ({ adapter: codexApp.id, id: threadId })
+  const vibeApp = createVibeAppAdapter({ ...apps, bin: openBin, inFront: () => cableHost.latestFront() === 'vibe', log, windows })
+  const vibePane = (sessionId: string): Pane => ({ adapter: vibeApp.id, id: sessionId })
   /** The VS Code and Cursor terminals the dial showed lately, by window and shell. */
   const vscodeShows = dialMovesTo()
   /** VS Code's and Cursor's windows as the dial's verbs reach them: a rest's or a tap's show focuses that terminal, and
@@ -927,7 +938,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       show: (pane: Pane, agentId: string) => { orcaSwitches.note(orcaHandle(pane.id)); return orca.show(pane, agentId) },
       focus: (pane: Pane) => { orcaSwitches.note(orcaHandle(pane.id)); return orca.focus(pane) } },
     orcaChat,
-  ].map(noting), claudeNoted, codexNoted, ...[
+  ].map(noting), claudeNoted, codexNoted, noting(vibeApp), ...[
     createVscodeAdapter('vscode', { ...apps, bin: openBin, inFront: () => cableHost.latestFront() === 'vscode', terminals: vscodeNoted, raise: raise && ((window) => raise.raise(window)), windows }),
     createVscodeAdapter('cursor', { ...apps, bin: openBin, inFront: () => cableHost.latestFront() === 'cursor', terminals: vscodeNoted, raise: raise && ((window) => raise.raise(window)), windows }),
     // The VS Code and Cursor terminal holding a multiplexer's client, as the kitty and WezTerm tabs below.
@@ -1350,6 +1361,48 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     monotonic,
     log,
   }) : null
+  const bundleId = deps.bundleId ?? readBundleId
+  const vibeCli = createVibeCliActions({
+    open: (agentId, target) => opener.open(agentId, target),
+    adapters,
+    tabsOpen: () => tabs.isOpen(),
+    selectTab: (tab, raise) => tabs.select(tab, raise),
+    noteMove,
+  })
+  const vibeHome = deps.vibeHome ?? env.VIBE_HOME
+  const vibeSource = observed ? new VibeSource({
+    vibeHome,
+    home: accountHome(),
+    platform: apps.platform,
+    watch: deps.watchStore ?? watchNearest,
+    after: timerIn('vibe'),
+    processes: deps.vibeProcesses ?? readProcessNames,
+    apps: (pids, rows) => scannedApps(pids, {
+      platform: apps.platform,
+      roots: appRoots(accountHome()),
+      processes: () => Promise.resolve(rows),
+      bundleId,
+    }),
+    ...nesting(),
+    ptyOwner: (pid, rows) => readPtyOwner(pid, rows, readTtyName),
+    tty: ttyOf,
+    rexPanes: () => rexReads.layout(),
+    herdrTerminal: hookIds ? (pid) => hcSource?.terminalOf(pid) : undefined,
+    vscodeTerminal: (pid) => vscode.terminalOf(pid) !== undefined,
+    cloud: vibeCloudOption(apps.platform, process.env, accountHome(), deps.vibeCloudStore),
+    appServer: deps.vibeServer ?? createVibeServerClient({ vibeHome, platform: apps.platform }),
+    focusDesktop: (paneId, agentId) => {
+      noteMove()
+      return opener.open(agentId, { bundle: APP_BUNDLES.vibe, pane: vibePane(paneId) })
+    },
+    canShowDesktop: (paneId) => vibeApp.canShow(vibePane(paneId)),
+    showDesktop: (paneId, agentId) => vibeApp.show(vibePane(paneId), agentId),
+    ...vibeCli,
+    isFocused: (agentId) => cableHost.shownAgentId() === agentId,
+    now: Date.now,
+    monotonic,
+    log,
+  }) : null
   /** Orca's chats, with or without a process, read from `orca agent list` (cable/hosts/orcaChatSource.ts,
    *  docs/plans/2026-11-23-dial-orca-chats-design.md): Orca runs a chat itself, on no terminal, so no layout of Orca's and
    *  no hook before its first names it. Behind the observed agents' switch, as a hooked chat is that source's copy; read
@@ -1375,7 +1428,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     log,
     now: monotonic,
   }) : null
-  const bundleId = deps.bundleId ?? readBundleId
   /** Whether the ChatGPT app is installed: on macOS the first of its places whose bundle has the app's id; on Windows
    *  with no place its Store package; elsewhere the first of its places that is a file. */
   const chatGptInstalled = async (): Promise<boolean> => {
@@ -1393,11 +1445,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const outside = (agentId: string): HostEntry | undefined => outsideEntries().find((entry) => entry.agent.id === agentId)
   /** Its line while it waits on the person, where a harness agent shows its terminal's footer: what its permission prompt
    *  asks once its hook said, and the app it is answered in. The dial never answers it. */
-  const waiting = ({ agent, source }: HostEntry): string | null => {
-    if (agent.state !== 'needs-you') return null
-    const host = hostDisplayName(agent.host)
-    // Only the observed source hears a hook say what the prompt asks.
-    const asks = source === observed && observed.waitingOn(agent.id)
+  const waitingOn = ({ agent, source }: HostEntry): string | undefined =>
+    source === observed ? observed.waitingOn(agent.id) : source === vibeSource ? vibeSource.waitingOn(agent.id) : undefined
+  const promptsAsked = ({ agent, source }: HostEntry): number =>
+    source === observed ? observed.promptsAsked(agent.id) : vibeSource!.promptsAsked(agent.id)
+  const waiting = (entry: HostEntry): string | null => {
+    if (entry.agent.state !== 'needs-you') return null
+    const host = hostDisplayName(entry.agent.host)
+    const asks = waitingOn(entry)
     return asks ? askedLine(asks, host) : `Waiting for you · ${host}`
   }
   /** The line of an id an outside source holds: its wait while the dial lists it, nothing while a stronger source's copy
@@ -1431,7 +1486,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const targets = adapters.flatMap((adapter): ScrollTarget[] => {
       // Rex's also the block its layout placed the agent at by its process (an agent the scan found, with no hook since):
       // that block runs it, which a page key checks again (rex.ts pageKeys). A held block's id is refused by canScroll.
-      const id = adapter.scroll && (observed?.paneOf(agentId, adapter.id) ?? (adapter.id === rex.id ? observed?.shownAt(agentId, rex.id) : undefined))
+      const id = adapter.scroll && (observed?.paneOf(agentId, adapter.id) ?? vibeSource?.paneOf(agentId, adapter.id) ?? (adapter.id === rex.id ? observed?.shownAt(agentId, rex.id) : undefined))
       return id ? [{ adapter, pane: { adapter: adapter.id, id } }] : []
     })
     const address = hcSource?.paneOf(agentId)
@@ -1837,7 +1892,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   // What the dial lists with no window, or with one in the apps view: this computer's harness agents, and the ones outside
   // a pane unless switched off.
-  const registry = new HostRegistry([cableHost.harness, observed, herdr, hcSource, cmuxSource, opencode, claudeAppSource, codexAppSource, orcaChats].filter((source) => source !== null))
+  const registry = new HostRegistry([cableHost.harness, observed, herdr, hcSource, cmuxSource, opencode, claudeAppSource, codexAppSource, vibeSource, orcaChats].filter((source) => source !== null))
   cableHost.setRegistry(registry)
   // The dial's log lives with the app's, one file a day (dialLog.ts). The old unbounded `dial.log` in the
   // data folder is cut down to a pointer, for anyone with a bookmark.
@@ -2331,15 +2386,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Asks what waits and closes what no longer does (or what a window's tab covers): before a line, which it takes the place of.
    *  [entries]: the outside list when the caller merged it already. */
   const showWaits = (entries: HostEntry[] = outsideEntries()): void => {
-    const waits = entries.filter((entry) => entry.source === observed && observed.waitingOn(entry.agent.id) !== undefined)
-    const quiet = new Set(waits.map(({ agent }) => agent.id).filter((agentId) => observed!.askedQuietly(agentId)))
+    const waits = entries.filter((entry) => waitingOn(entry) !== undefined)
+    const quiet = new Set(waits.filter((entry) => entry.source === observed && observed.askedQuietly(entry.agent.id)).map(({ agent }) => agent.id))
     // The counts are of the dial's rings: a quiet one is none of them.
     countOutsideWaits(entries, new Set(waits.map(({ agent }) => agent.id).filter((agentId) => !quiet.has(agentId))))
     const covered = heldOnTab()
     // By the hook, as they are counted: a row keeps its id while a tab covers it. A prompt that names nothing says so.
     // Its hook's count of prompts tells a cleared row's next prompt, with the same words too (needs.ignore).
-    needs.waits(new Map(waits.map(({ agent }) => [agent.id, {
-      text: observed!.waitingOn(agent.id) || 'Waiting for you', prompt: observed!.promptsAsked(agent.id),
+    needs.waits(new Map(waits.map((entry) => [entry.agent.id, {
+      text: waitingOn(entry) || 'Waiting for you', prompt: promptsAsked(entry),
     }])), !covered, !cable.wantsNeeds(), quiet)
     needsChanged()
     const want = new Map(covered ? [] : waits.map((entry) => [entry.agent.id, entry]))
@@ -2846,6 +2901,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // change. No thread is placed at the app's pane: a terminal thread's tap stays its terminal's.
   codexAppSource?.onChange(() => part.call('codex-app', () => observed!.setPaneNames('codex', codexAppSource.paneNames(), new Map())))
   codexAppSource?.onChange(() => part.call('dial', outsideTurn))
+  vibeSource?.onChange(() => part.call('dial', outsideTurn))
   // Before the dial's look, so a hooked copy of a listed chat is named as Orca names it; setPaneNames tells only a change.
   orcaChats?.onChange(() => part.call('orca-chat', () => observed!.setPaneNames(ORCA_CHAT_ADAPTER, orcaChats.paneNames(), orcaChats.placed())))
   // The chats' places in Orca's ring follow Orca's list (rankOrca, below).
@@ -3151,9 +3207,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // Each change tells VS Code's and Cursor's windows which agents run in one of their terminals, by their panes, and the
   // multiplexer clients they hold: only theirs may cost a read of the process table. An agent has at most one of each,
   // so the list stays within twice the source's bound. A part of its own, so a throw there is never the dial's.
-  if (observed) observed.onChange(() => part.call('vscode', () => vscode.agents(observed.list().flatMap(({ id }) =>
-    (['vscode', 'cursor'] as const).flatMap((editor) => [termPid(observed.paneOf(id, editor) ?? ''),
-      clientPid(observed.paneOf(id, `${editor}-tab`) ?? '')].filter((pid) => pid !== undefined))))))
+  if (observed) {
+    const syncVscode = () => vscode.agents([
+      ...observed.list().flatMap(({ id }) =>
+        (['vscode', 'cursor'] as const).flatMap((editor) => [termPid(observed.paneOf(id, editor) ?? ''),
+          clientPid(observed.paneOf(id, `${editor}-tab`) ?? '')].filter((pid) => pid !== undefined))),
+      ...vibeSource!.cliPids(),
+    ])
+    observed.onChange(() => part.call('vscode', syncVscode))
+    vibeSource!.onChange(() => part.call('vscode', syncVscode))
+  }
 
   /**
    * The open scan's copy of a session cmux lists, placed at that row's cmux pane
@@ -3802,7 +3865,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (on && !stopped) part.call('notices', () => notices.attached())
     // With no dial, WezTerm's and kitty's focus is read no more: the devices' stop detaches too.
     part.call('pane', on ? checkPaneFocus : dropPaneFocus)
-    if (!observed || !herdr || !opencode || !claudeAppSource || !codexAppSource || !orcaChats) return Promise.resolve()
+    if (!observed || !herdr || !opencode || !claudeAppSource || !codexAppSource || !vibeSource || !orcaChats) return Promise.resolve()
     // Only with herdr installed, read at each attach, as a tap needs it (herdr.ts): with none, no folder is watched
     // (~/.config, or the home folder, recursive on macOS) for a socket that never comes. herdr's zip on Windows puts it on
     // no PATH, and its folder appears only when it first runs, which may be after the dial came (the VM notes, Final head
@@ -3822,6 +3885,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     cmuxListing = cmuxListed
     const opencodeRead = partEnd('opencode', () => on ? opencode.start() : opencode.stop())
     const claudeRead = partEnd('claude-app', () => on ? claudeAppSource.start() : claudeAppSource.stop())
+    const vibeRead = partEnd('vibe', () => on ? vibeSource.start() : vibeSource.stop())
     // Only with the ChatGPT app installed, looked for at each attach as cmux is: a computer with Codex CLI alone gets
     // no ChatGPT page of threads a tap cannot open. A look that lands after the dial went, or after a newer attach's
     // look began, starts nothing.
@@ -3839,7 +3903,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       chatsAsked = new Set()
       return on ? readChats(orcaChats) : orcaChats.stop()
     })
-    const reads = Promise.all([herdrRead, hcRead, cmuxListed, opencodeRead, claudeRead, codexRead]).then(() => {})
+    const reads = Promise.all([herdrRead, hcRead, cmuxListed, opencodeRead, claudeRead, codexRead, vibeRead]).then(() => {})
     if (!on) {
       // The next attach checks Orca's ring afresh, and a read under way lands on nothing.
       orcaRing = { again: false }
@@ -4012,6 +4076,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return answer
     }),
     quota: quotaHandler((who, stop) => part.call('notices', () => quotaReported(who, stop))),
+    vibeEvent: vibeEventHandler((event) => part.call('vibe', () => vibeSource?.onHookEvent(event))),
     // `harness eye`'s `eyeAsk` and `eyeShow`: the Eye's module is made whenever there is a listener to give them to.
     ...eye?.handlers,
     ...vscode.handlers,

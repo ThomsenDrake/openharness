@@ -29,6 +29,7 @@ const ENGINE_LABELS: Record<AgentEngine, string> = {
   agy: 'Antigravity',
   copilot: 'Copilot',
   openclaw: 'OpenClaw',
+  vibe: 'Mistral Vibe',
   terminal: 'Terminal',
 }
 

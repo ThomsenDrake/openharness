@@ -8,25 +8,38 @@
  * (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md). In Clarify's turn the agent asks in its own app, so a
  * notice there rings nothing and answers `not needed` (docs/plans/2026-11-30-notice-reply-design.md, "Clarify's turn").
  */
-import { basename } from 'node:path'
+import { lstatSync, readdirSync } from 'node:fs'
+import { basename, join, resolve, sep } from 'node:path'
+import {
+  MAX_VIBE_LOCK_BYTES, MAX_VIBE_META_BYTES, parseVibeLease, readRegularJsonFileSync, vibeSessionIdFromLockName, vibeSessionRoot,
+} from '../engines/vibe/session.js'
 import {
   composeNotice, isNoticeCard, isNoticeResult, NOTICE_CARD_ID, NOTICE_FULL, NOTICE_LIST_ANSWER_MAX, NOTICE_SESSION, noticeFolder,
-  parseNotice, type NoticeAsk,
+  parseNotice, type NoticeAsk, type NoticeEngine,
 } from '../lib/dialNotice.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { askDevices } from './listenerClient.js'
 
-export const NOTICE_USAGE = 'harness device notify "<question>" [--suggest "<recommendation>"] [--waiting|--proceeding] [--json]  for an agent: ring the dial when it needs the person to decide or act; --list [--json] shows your open cards, --done <id>|all closes them'
+export const NOTICE_USAGE = 'harness device notify "<question>" [--suggest "<recommendation>"] [--waiting|--proceeding] [--engine <name>] [--session-id <id>] [--json]  for an agent: ring the dial when it needs the person to decide or act; --list [--json] shows your open cards, --done <id>|all closes them'
 
 export interface NoticeDeps {
   dataDir: string
   env: NodeJS.ProcessEnv
   cwd: string
+  vibeHome?: string
+  alive?: (pid: number) => boolean
   out(line: string): void
   err(line: string): void
   /** `askDevices` by default; [options.why] hears the reason for a null. */
   ask?: (message: { type: string } & Record<string, unknown>, options?: { maxBytes?: number; why?: (reason: string) => void }) =>
     Promise<Record<string, unknown> | number | null>
+}
+
+export interface NoticeCallerOptions {
+  engine?: NoticeEngine
+  sessionId?: string
+  vibeHome?: string
+  alive?: (pid: number) => boolean
 }
 
 /** A card's age as `--list` prints it: seconds under a minute, minutes under an hour, else hours. */
@@ -37,16 +50,126 @@ export function formatAge(ageS: number): string {
 
 const session = (id: string | undefined): id is string => id !== undefined && NOTICE_SESSION.test(id)
 
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+function asObject(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+function activeVibeSessionInfo(vibeHome: string, sessionId: string): { subagent: boolean; running: boolean; cwd?: string } {
+  const dir = join(vibeSessionRoot(vibeHome), 'unified', sessionId)
+  try {
+    const info = lstatSync(dir)
+    if (!info.isDirectory() || info.isSymbolicLink()) return { subagent: false, running: false }
+  } catch {
+    return { subagent: false, running: false }
+  }
+  const summary = asObject(readRegularJsonFileSync(join(dir, 'listing-summary.json'), MAX_VIBE_META_BYTES))
+  const entry = asObject(summary?.entry)
+  const identity = asObject(entry?.identity)
+  const sessionObj = asObject(entry?.session)
+  const statusObj = asObject(sessionObj?.status)
+  const metadata = asObject(entry?.metadata)
+  const meta = asObject(readRegularJsonFileSync(join(dir, 'meta.json'), MAX_VIBE_META_BYTES))
+  const openOpts = asObject(readRegularJsonFileSync(join(dir, 'open_options.json'), MAX_VIBE_LOCK_BYTES))
+  const hasParent = (typeof identity?.parent_session_id === 'string' && identity.parent_session_id.length > 0)
+    || (typeof sessionObj?.parentSessionId === 'string' && sessionObj.parentSessionId.length > 0)
+    || (typeof metadata?.parent_session_id === 'string' && metadata.parent_session_id.length > 0)
+    || (typeof meta?.parent_session_id === 'string' && meta.parent_session_id.length > 0)
+  const subagent = identity?.kind === 'subagent' || (identity?.kind !== 'fork' && hasParent)
+  const running = statusObj?.type === 'running'
+  const metaEnv = asObject(meta?.environment)
+  const cwd = [metadata?.cwd, openOpts?.cwd, metaEnv?.working_directory, meta?.origin_directory]
+    .find((v): v is string => typeof v === 'string' && v.length > 0)
+  return { subagent, running, cwd }
+}
+
+function narrowRunning(candidates: readonly { sessionId: string; running: boolean }[]): string | undefined {
+  if (candidates.length === 1) return candidates[0].sessionId
+  const running = candidates.filter((item) => item.running)
+  return running.length === 1 ? running[0].sessionId : undefined
+}
+
+function detectVibeSessionId(vibeHome: string, cwd: string, alive: (pid: number) => boolean): string | undefined {
+  const activeDir = join(vibeSessionRoot(vibeHome), 'active')
+  let entries
+  try {
+    const info = lstatSync(activeDir)
+    if (!info.isDirectory() || info.isSymbolicLink()) return undefined
+    entries = readdirSync(activeDir, { withFileTypes: true })
+  } catch {
+    return undefined
+  }
+  const targetCwd = cwd ? resolve(cwd) : ''
+  const live: Array<{ sessionId: string; running: boolean; cwd?: string }> = []
+  for (const entry of entries) {
+    if (live.length >= 64) break
+    if (!entry.isFile()) continue
+    const sessionId = vibeSessionIdFromLockName(entry.name)
+    if (!sessionId) continue
+    const raw = readRegularJsonFileSync(join(activeDir, entry.name), MAX_VIBE_LOCK_BYTES)
+    const lease = parseVibeLease(raw, sessionId)
+    if (!lease || !alive(lease.processId)) continue
+    const info = activeVibeSessionInfo(vibeHome, sessionId)
+    if (info.subagent) continue
+    live.push({ sessionId, running: info.running, cwd: info.cwd })
+  }
+  if (live.length === 0) return undefined
+  if (targetCwd) {
+    const exact = live.filter((item) => item.cwd && resolve(item.cwd) === targetCwd)
+    if (exact.length > 0) {
+      const picked = narrowRunning(exact)
+      if (picked) return picked
+    } else {
+      const parents = live
+        .map((item) => ({ item, root: item.cwd ? resolve(item.cwd) : '' }))
+        .filter(({ root }) => root.length > 0 && targetCwd.startsWith(root.endsWith(sep) ? root : root + sep))
+      if (parents.length > 0) {
+        const deepest = Math.max(...parents.map(({ root }) => root.length))
+        const picked = narrowRunning(parents.filter(({ root }) => root.length === deepest).map(({ item }) => item))
+        if (picked) return picked
+      }
+    }
+  }
+  return narrowRunning(live)
+}
+
 /** Who calls, from this process's own environment and folder: nothing else of either leaves it. */
-export function noticeCaller(env: NodeJS.ProcessEnv, cwd: string): Pick<NoticeAsk, 'engine' | 'sessionId' | 'folder'> {
+export function noticeCaller(
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  options?: NoticeCallerOptions,
+): Pick<NoticeAsk, 'engine' | 'sessionId' | 'folder'> {
   const caller: Pick<NoticeAsk, 'engine' | 'sessionId' | 'folder'> = {}
-  // CLAUDECODE says Claude Code itself runs this command: without it, the session id was handed down from elsewhere.
-  if (env.CLAUDECODE === '1' && session(env.CLAUDE_CODE_SESSION_ID)) {
+  if (options?.engine) {
+    caller.engine = options.engine
+    if (session(options.sessionId)) caller.sessionId = options.sessionId
+  } else if (env.CLAUDECODE === '1' && session(env.CLAUDE_CODE_SESSION_ID)) {
     caller.engine = 'claude'
     caller.sessionId = env.CLAUDE_CODE_SESSION_ID
   } else if (session(env.CODEX_THREAD_ID)) {
     caller.engine = 'codex'
     caller.sessionId = env.CODEX_THREAD_ID
+  } else if (env.VIBE_SESSION === '1') {
+    caller.engine = 'vibe'
+    if (session(options?.sessionId)) {
+      caller.sessionId = options.sessionId
+    } else if (session(env.VIBE_SESSION_ID)) {
+      caller.sessionId = env.VIBE_SESSION_ID
+    } else {
+      const vibeHome = options?.vibeHome || env.VIBE_HOME || (env.HOME ? join(env.HOME, '.vibe') : undefined)
+      if (vibeHome) {
+        const detected = detectVibeSessionId(vibeHome, cwd, options?.alive ?? pidAlive)
+        if (session(detected)) caller.sessionId = detected
+      }
+    }
   }
   const folder = noticeFolder(basename(cwd))
   if (folder) caller.folder = folder
@@ -58,9 +181,9 @@ export function noticeCaller(env: NodeJS.ProcessEnv, cwd: string): Pick<NoticeAs
  *  the usage when there is no question: none, flags alone other than `--list` or `--done` (which exit 0), or only
  *  `--help` or `-h`. */
 export async function runNotice(words: string[], deps: NoticeDeps): Promise<number> {
-  const { question: asked, suggest: suggested, state, json, list, done } = parseNotice(words)
+  const { question: asked, suggest: suggested, state, json, list, done, engine, sessionId } = parseNotice(words)
   const ask = deps.ask ?? ((message, options) => askDevices(deps.dataDir, message, options))
-  const caller = noticeCaller(deps.env, deps.cwd)
+  const caller = noticeCaller(deps.env, deps.cwd, { engine, sessionId, vibeHome: deps.vibeHome, alive: deps.alive })
   if (done !== undefined || list) {
     // Typed outside an agent's session, the caller names no cards: nothing is asked.
     if (!caller.sessionId) return 0

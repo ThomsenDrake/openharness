@@ -44,6 +44,7 @@ export const ENGINE_CLI_COMMANDS: Readonly<Record<AgentEngine, string>> = {
   agy: 'agy',
   copilot: 'copilot',
   openclaw: 'openclaw',
+  vibe: 'vibe',
   // A terminal has no command: the pane runs the user's login shell (engineLaunch.ts). The empty
   // string is what keeps every "is this binary installed" probe honest — nothing to look for.
   terminal: '',
@@ -94,6 +95,7 @@ export const ENGINE_CLI_ALIASES: Readonly<Record<AgentEngine, readonly string[]>
   agy: ['agy'],
   copilot: ['copilot'],
   openclaw: ['openclaw'],
+  vibe: ['vibe'],
   terminal: [],
 }
 
@@ -642,6 +644,7 @@ export function enginePathOverride(engine: AgentEngine): string | undefined {
     case 'agy': return env.AGY_PATH
     case 'copilot': return env.COPILOT_PATH
     case 'openclaw': return env.OPENCLAW_PATH
+    case 'vibe': return env.VIBE_PATH
     case 'terminal': return undefined
   }
 }
@@ -696,6 +699,7 @@ export function engineBin(engine: AgentEngine, platform: NodeJS.Platform = proce
     case 'agy': return env.AGY_PATH || ENGINE_CLI_COMMANDS.agy
     case 'copilot': return env.COPILOT_PATH || ENGINE_CLI_COMMANDS.copilot
     case 'openclaw': return env.OPENCLAW_PATH || ENGINE_CLI_COMMANDS.openclaw
+    case 'vibe': return env.VIBE_PATH || ENGINE_CLI_COMMANDS.vibe
     // Never launched by name — `buildEngineLaunchArgv` builds the shell argv itself.
     case 'terminal': return ENGINE_CLI_COMMANDS.terminal
   }

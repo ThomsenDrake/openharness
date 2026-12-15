@@ -243,11 +243,20 @@ describe('detectApp', () => {
     expect(detectApp({ __CFBundleIdentifier: 'com.cmuxterm.app.nightly' })).toBe(UNKNOWN_APP)
   })
 
-  it('APP_IDS has 19 ids, and every one has a display name', () => {
-    expect(APP_IDS).toHaveLength(19)
+  it("Mistral Vibe Desktop's bundle id is vibe, read Vibe", () => {
+    expect(detectApp({ __CFBundleIdentifier: 'ai.mistral.lechat.desktop' })).toBe('vibe')
+    expect(detectHost({ __CFBundleIdentifier: 'ai.mistral.lechat.desktop' })).toBe('vibe')
+    expect(hostDisplayName('vibe')).toBe('Vibe')
+    expect(appDisplayName('vibe')).toBe('Vibe')
+    expect(APP_BUNDLES.vibe).toBe('ai.mistral.lechat.desktop')
+  })
+
+  it('APP_IDS has 20 ids, and every one has a display name', () => {
+    expect(APP_IDS).toHaveLength(20)
     expect(APP_IDS.indexOf('codex')).toBe(APP_IDS.indexOf('claude') + 1)
     expect(APP_IDS.indexOf('cmux')).toBe(APP_IDS.indexOf('ghostty') + 1)
     expect(APP_IDS.indexOf('opencode')).toBe(APP_IDS.indexOf('codex') + 1)
+    expect(APP_IDS.indexOf('vibe')).toBe(APP_IDS.indexOf('opencode') + 1)
     expect(APP_IDS.at(-1)).toBe('terminal')
     for (const id of APP_IDS) expect(appDisplayName(id)).toMatch(/\S/)
   })
@@ -257,7 +266,7 @@ describe('detectApp', () => {
     expect(appDisplayName('terminal-app')).toBe('Terminal')
     expect(hostDisplayName('terminal')).toBe('Terminal')
     const others = APP_IDS.filter((id) => id !== 'terminal' && id !== 'terminal-app')
-    expect(others).toHaveLength(17)
+    expect(others).toHaveLength(18)
     for (const id of others) expect(appDisplayName(id)).toBe(hostDisplayName(id))
   })
 

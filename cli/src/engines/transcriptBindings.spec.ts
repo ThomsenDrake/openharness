@@ -31,6 +31,7 @@ beforeEach(async () => {
   vi.stubEnv('CLAUDE_PROJECTS_DIR', join(root, 'claude', 'projects'))
   vi.stubEnv('COMMANDCODE_HOME', join(root, 'commandcode')); vi.stubEnv('GROK_HOME', join(root, 'grok'))
   vi.stubEnv('AGY_HOME', join(root, 'agy')); vi.stubEnv('COPILOT_HOME', join(root, 'copilot'))
+  vi.stubEnv('VIBE_HOME', join(root, 'vibe'))
   write(join(root, 'data', 'engine-homes.json'), '{}'); write(file)
   vi.resetModules(); bindings = await import('./transcriptBindings.js')
 })
@@ -356,3 +357,11 @@ it('holds pool overflow, expired work and failed descriptor close', () => {
   vi.mocked(fs.closeSync).mockImplementation(fd => { actual.closeSync(fd); throw new Error('fixture close failed') })
   expect(() => new NativeFiles().file(file)).toThrow('could not be closed')
 }, 30_000)
+
+it('resolves Mistral Vibe session transcripts under VIBE_HOME/logs/session', () => {
+  const rootFn = bindings.transcriptRoot.vibe
+  expect(typeof rootFn).toBe('function')
+  if (typeof rootFn === 'function') {
+    expect(rootFn()).toBe(join(root, 'vibe', 'logs', 'session'))
+  }
+})

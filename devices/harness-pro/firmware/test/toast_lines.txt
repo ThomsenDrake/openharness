@@ -18,6 +18,7 @@ Change its model in Warp.
 Change its model in Claude.
 Change its model in ChatGPT.
 Change its model in opencode.
+Change its model in Vibe.
 Stop it in Harness.
 Stop it in Orca.
 Stop it in herdr.
@@ -36,6 +37,7 @@ Stop it in Warp.
 Stop it in Claude.
 Stop it in ChatGPT.
 Stop it in opencode.
+Stop it in Vibe.
 Answer it in Harness.
 Answer it in Orca.
 Answer it in herdr.
@@ -54,6 +56,7 @@ Answer it in Warp.
 Answer it in Claude.
 Answer it in ChatGPT.
 Answer it in opencode.
+Answer it in Vibe.
 Harness did not open it.
 Orca did not open it.
 herdr did not open it.
@@ -72,6 +75,7 @@ Warp did not open it.
 Claude did not open it.
 ChatGPT did not open it.
 opencode did not open it.
+Vibe did not open it.
 Fork after WWWWWWWWWWW…'s turn.
 That agent is gone.
 Could not fork. Try again.
@@ -100,4 +104,5 @@ Not sent: Warp refused it.
 Not sent: Claude refused it.
 Not sent: ChatGPT refused it.
 Not sent: opencode refused it.
+Not sent: Vibe refused it.
 Rex: turn on Remote Control

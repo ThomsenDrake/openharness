@@ -30,6 +30,7 @@ export const transcriptRoot: Readonly<Record<AgentEngine, (() => string) | 'stor
   cursor: () => join(cursorDataDir(), 'projects'),
   pi: () => join(env.PI_HOME, 'agent', 'sessions'),
   omp: () => join(accountHome(), '.omp', 'agent', 'sessions'),
+  vibe: () => join(env.VIBE_HOME, 'logs', 'session'),
   commandcode: () => join(env.COMMANDCODE_HOME, 'projects'),
   claude: 'store',
   opencode: null, kilo: null, hermes: null, devin: null, openclaw: null, terminal: null,

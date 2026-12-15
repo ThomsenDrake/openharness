@@ -26,6 +26,7 @@
 #include "sys/config_store.h"
 #include "sys/fw_update.h"
 #include "sys/last_words.h"
+#include "sys/meter.h"
 #include "sys/ram_telemetry.h"
 #include "task_stacks.h"
 #include "theme.h"
@@ -121,14 +122,27 @@ static uint32_t ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
 // ---- the lock, the dirty flag, the effect queue ---------------------------------------------------------
 
+// The lock's minute (#5478): the longest wait for it and the longest outermost hold, timer reads only, no log under it.
+// The depth and the hold's start are its holder's alone.
+static meter_t s_lock_wait, s_lock_hold, s_scene_build;
+static int s_lock_depth;
+static int64_t s_lock_since;
+
 void pro_app_lock(void)
 {
-    if (s_lock) xSemaphoreTakeRecursive(s_lock, portMAX_DELAY);
+    if (!s_lock) return;
+    const int64_t asked = esp_timer_get_time();
+    xSemaphoreTakeRecursive(s_lock, portMAX_DELAY);
+    if (s_lock_depth++) return;   // a recursive take: already held, and timed from the outermost
+    s_lock_since = esp_timer_get_time();
+    meter_note(&s_lock_wait, s_lock_since - asked);
 }
 
 void pro_app_unlock(void)
 {
-    if (s_lock) xSemaphoreGiveRecursive(s_lock);
+    if (!s_lock) return;
+    if (--s_lock_depth == 0) meter_note(&s_lock_hold, esp_timer_get_time() - s_lock_since);
+    xSemaphoreGiveRecursive(s_lock);
 }
 
 // Mark the scene stale and wake the renderer (UH change()).
@@ -209,7 +223,7 @@ static void leave(void)
     for (int i = 0; i < n; i++) perform(&q[i]);
     for (int i = 0; i < read_n; i++) pro_cable_send_notif_read(reads[i].agent, reads[i].token);
     for (int i = 0; i < ask_n; i++) pro_cable_needs_text(asks[i]);
-    if (wake) pro_app_wake();   // an alert: light a dark glass so its banner is seen
+    if (wake) pro_app_wake(PRO_WAKE_ALERT);   // an alert: light a dark glass so its banner is seen
     // And chime, unless muted, or while this boot runs a new image not confirmed yet: the first beep after an update
     // once hung the V3 Pro until the LP watchdog reset it, which rolled the image back (#4851).
     if (beep && !pro_settings_muted() && !atomic_load(&s_updating) && !fw_update_unconfirmed()) audio_beep();
@@ -1000,19 +1014,51 @@ bool pro_app_asleep(void) { return atomic_load(&s_asleep); }
 
 void pro_app_bump_activity(void) { atomic_store(&s_last_activity, ms()); }
 
+// Awake and asleep since boot, and the wakes by kind (#5478): the totals of the spans before the one under way.
+static _Atomic uint32_t s_awake_ms, s_asleep_ms, s_wakes[PRO_WAKE_KINDS];
+static _Atomic uint32_t s_span_since_ms;
+
+// The span under way ends at `now`, into its total.
+static void span_end(bool was_asleep, uint32_t now)
+{
+    atomic_fetch_add(was_asleep ? &s_asleep_ms : &s_awake_ms, now - atomic_exchange(&s_span_since_ms, now));
+}
+
 void pro_app_sleep(void)
 {
     if (atomic_load(&s_updating)) return;   // the glass stays lit while an image is written (owner, 2026-10-11)
     if (atomic_exchange(&s_asleep, true)) return;
+    span_end(false, ms());
     if (s_renderer) xTaskNotifyGive(s_renderer);
 }
 
-void pro_app_wake(void)
+void pro_app_wake(pro_wake_t why)
 {
     if (!atomic_exchange(&s_asleep, false)) return;
+    span_end(true, ms());
+    if (why < PRO_WAKE_KINDS) atomic_fetch_add(&s_wakes[why], 1);
     pro_app_bump_activity();
     atomic_store(&s_force_frame, true);
     if (s_renderer) xTaskNotifyGive(s_renderer);
+}
+
+void pro_app_field_measures(field_measures_t *out)
+{
+    const uint32_t now = ms();
+    const bool asleep = pro_app_asleep();
+    const uint32_t span = now - atomic_load(&s_span_since_ms);   // the span under way, counted without ending it
+    *out = (field_measures_t){
+        .lock_wait_max_us = meter_take(&s_lock_wait),
+        .lock_hold_max_us = meter_take(&s_lock_hold),
+        .scene_max_us = meter_take(&s_scene_build),
+        .send_max_us = cable_link_send_max_take(),
+        .awake_s = (atomic_load(&s_awake_ms) + (asleep ? 0 : span)) / 1000,
+        .asleep_s = (atomic_load(&s_asleep_ms) + (asleep ? span : 0)) / 1000,
+        .wakes_touch = atomic_load(&s_wakes[PRO_WAKE_TOUCH]),
+        .wakes_button = atomic_load(&s_wakes[PRO_WAKE_BUTTON]),
+        .wakes_alert = atomic_load(&s_wakes[PRO_WAKE_ALERT]),
+        .wakes_update = atomic_load(&s_wakes[PRO_WAKE_UPDATE]),
+    };
 }
 
 // ---- the side button (board/ptt_pro.c calls these on its own task) ----------------------------------------
@@ -1027,7 +1073,7 @@ void pro_app_button_press(void)
 {
     pro_app_lock();
     s_button_woke = pro_app_asleep();
-    if (s_button_woke) pro_app_wake();
+    if (s_button_woke) pro_app_wake(PRO_WAKE_BUTTON);
     else pro_app_bump_activity();
     const bool updating = pod_ui_updating(&s_pod);
     // A Reply still starting has no voice open yet: it ends as one that has, or the card would close under it and come back
@@ -1060,7 +1106,7 @@ void pro_app_button_hold(void)
 {
     pro_app_lock();
     if (!s_button_woke) {
-        if (pro_app_asleep()) pro_app_wake();
+        if (pro_app_asleep()) pro_app_wake(PRO_WAKE_BUTTON);
         else pro_app_sleep();
     }
     pro_app_unlock();
@@ -1138,7 +1184,9 @@ bool pro_app_take_scene(ht_scene_t *scene)
         s_dirty = false;
         ht_scene_clear(scene, ht_rgb(HT_THEME_CANVAS));
         s_pod.frame.mic_level = (int)pro_rec_level();   // the Pets voice wave
+        const int64_t built = esp_timer_get_time();
         pod_ui_render(&s_pod, scene, ms());
+        meter_note(&s_scene_build, esp_timer_get_time() - built);
         s_shown = pod_ui_screen_name(&s_pod);
         s_shown_touch_ms = s_touch_ms;
         s_touch_ms = 0;
@@ -1183,7 +1231,9 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
              (unsigned long)link.expired_late, (unsigned long)link.tx_shed, (unsigned long)link.tx_dropped,
              (unsigned long)link.away_max_ms, (unsigned long)bad, (unsigned long)unknown,
              touch.controller_ok ? "" : " TOUCH-DEAD", pro_app_asleep() ? " asleep" : "");
-    ram_telemetry_periodic("alive");   // the heap checkpoint, and every tenth time the long-lived tasks' stack marks
+    field_measures_t measures;
+    pro_app_field_measures(&measures);
+    ram_telemetry_periodic("alive", &measures);   // the heap checkpoint and the field measures; every tenth time the stacks
     frame_stats_t done;
     if (frame_stats_close(&s_frames, now, &done)) frames_log(&done);
 }
@@ -1303,7 +1353,7 @@ void fw_update_ui_begin(const char *from, const char *to)
     snprintf(s_ota_from, sizeof s_ota_from, "%s", from ? from : "");
     snprintf(s_ota_to, sizeof s_ota_to, "%s", to ? to : "");
     ota_screen(s_ota_from, s_ota_to, 0, false);
-    pro_app_wake();   // a dark glass lights for it, and stays lit (pro_app_sleep refuses)
+    pro_app_wake(PRO_WAKE_UPDATE);   // a dark glass lights for it, and stays lit (pro_app_sleep refuses)
 }
 void fw_update_ui_pct(int pct) { ota_screen(s_ota_from, s_ota_to, pct < 0 ? 0 : pct, false); }
 void fw_update_ui_restarting(const char *to)
@@ -1386,6 +1436,13 @@ void pro_app_test_reset(void)
     s_lib_asked_ms = 0;
     s_lib_pending = false;
     atomic_store(&s_asleep, false);
+    atomic_store(&s_awake_ms, 0);
+    atomic_store(&s_asleep_ms, 0);
+    atomic_store(&s_span_since_ms, ms());
+    for (int i = 0; i < PRO_WAKE_KINDS; i++) atomic_store(&s_wakes[i], 0);
+    meter_take(&s_lock_wait);
+    meter_take(&s_lock_hold);
+    meter_take(&s_scene_build);
     atomic_store(&s_force_frame, false);
     atomic_store(&s_updating, false);
     s_updated[0] = 0;

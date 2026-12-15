@@ -10,9 +10,11 @@ void ram_telemetry_init(void);
 // high-water data. Safe at any point of boot.
 void ram_telemetry_checkpoint(const char *tag);
 
-// Periodic checkpoint. Every tenth call also records the known long-lived task
-// stack high-water marks.
-void ram_telemetry_periodic(const char *tag);
+#include "ram_line.h"
+
+// Periodic checkpoint, with the field measures after it (#5478). Every tenth call also records the known long-lived
+// task stack high-water marks.
+void ram_telemetry_periodic(const char *tag, const field_measures_t *measures);
 
 // A PSRAM-only application allocation. It never silently consumes internal RAM
 // and records a failure in the telemetry counters.

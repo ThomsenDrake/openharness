@@ -8,6 +8,7 @@
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "driver/temperature_sensor.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -97,9 +98,26 @@ void ram_telemetry_checkpoint(const char *tag)
              (unsigned)uxTaskGetStackHighWaterMark(NULL));
 }
 
+// The chip's die temperature (#5473, measure first): what a dark glass costs in warmth. Installed at the first read; a
+// failed install is tried again at the next minute's read.
+static void log_die_temperature(void)
+{
+    static temperature_sensor_handle_t s_tsens;
+    if (!s_tsens) {
+        const temperature_sensor_config_t cfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
+        if (temperature_sensor_install(&cfg, &s_tsens) != ESP_OK) { s_tsens = NULL; return; }
+        if (temperature_sensor_enable(s_tsens) != ESP_OK) { temperature_sensor_uninstall(s_tsens); s_tsens = NULL; return; }
+    }
+    float c;
+    if (temperature_sensor_get_celsius(s_tsens, &c) != ESP_OK) return;
+    const int tenths = (int)(c * 10.0f + (c < 0 ? -0.5f : 0.5f)), mag = tenths < 0 ? -tenths : tenths;
+    ESP_LOGI(TAG, "die %s%d.%d C", tenths < 0 ? "-" : "", mag / 10, mag % 10);
+}
+
 void ram_telemetry_periodic(const char *tag)
 {
     ram_telemetry_checkpoint(tag);
+    log_die_temperature();
     if (++s_periodic_count % 10 != 0) return;
 
     static const char *const tasks[] = {

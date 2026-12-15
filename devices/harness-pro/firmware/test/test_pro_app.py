@@ -1858,7 +1858,7 @@ static void pro_app_test_touch_rules(void) {
     pro_app_sleep();
     pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
     CHECK(top() == POD_V_TABS);
-    pro_app_wake();
+    pro_app_wake(PRO_WAKE_TOUCH);
     pro_touch_feed(&TCH, PRO_TOUCH_ONE, x, y);
     pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
     CHECK(top() == POD_V_AGENT && U.nav.depth == 3);   // the card entered Backend on its first agent
@@ -1920,7 +1920,7 @@ static void side_button(void) {
     // The idle screen: a hold from a fresh press sleeps it again.
     pro_app_button_press(); pro_app_button_hold();
     CHECK(pro_app_asleep());
-    pro_app_wake();
+    pro_app_wake(PRO_WAKE_TOUCH);
 }
 
 // Pets: the side button goes Home from a room (the TAB frame below it is never drawn), and does nothing at the root. A recording is still discarded.
@@ -3480,7 +3480,7 @@ static void wall_runs_on_while_asleep(void) {
         pro_app_tick();
     }
     now += 61000u;
-    pro_app_wake();
+    pro_app_wake(PRO_WAKE_TOUCH);
     render();
     pod_local_t l;
     CHECK(LOCK_DEPTH == 0 && pod_clock_local(&U.model.wall, now, &l));
@@ -3496,9 +3496,41 @@ static void boot_lands_on_pets_home(void) {
     CHECK(LOCK_DEPTH == 0 && top() == POD_V_TABS && U.nav.depth == 1);
 }
 
+
+// #5473, measure first: what woke the glass (only wakes that light a dark glass count) and the seconds awake and dark.
+static void glass_measures(void) {
+    notif_setup();
+    uint32_t w0[PRO_WAKE_N], w[PRO_WAKE_N], awake0, dark0, awake, dark;
+    pro_app_wake_counts(w0);
+    pro_app_glass_seconds(&awake0, &dark0);
+    now = 40000;
+    pro_app_bump_activity();
+    pro_app_glass_tick();
+    now += 300001;   // 5 min without a touch
+    pro_app_glass_tick();
+    CHECK(pro_app_asleep());
+    now += 600000;   // 10 min dark: the timed wake
+    pro_app_glass_tick();
+    CHECK(!pro_app_asleep());
+    pro_app_glass_seconds(&awake, &dark);
+    CHECK(awake - awake0 >= 300 && awake - awake0 <= 301 && dark - dark0 == 600);
+    pro_app_sleep();
+    pro_touch_feed(&TCH, PRO_TOUCH_ONE, 300, 300);   // a touch wakes a dark glass
+    pro_touch_feed(&TCH, PRO_TOUCH_NONE, 300, 300);
+    pro_app_sleep();
+    pro_app_button_press();                          // the button
+    pro_app_sleep();
+    now += 40000;
+    pro_app_summary("a1", "t", "Done.", NULL, false, POD_TIER_ALERT);   // an alert
+    pro_app_summary("a2", "t", "Also.", NULL, false, POD_TIER_ALERT);   // on a lit glass: no wake to count
+    pro_app_wake_counts(w);
+    CHECK(w[PRO_WAKE_TIMED] - w0[PRO_WAKE_TIMED] == 1 && w[PRO_WAKE_TOUCH] - w0[PRO_WAKE_TOUCH] == 1);
+    CHECK(w[PRO_WAKE_BUTTON] - w0[PRO_WAKE_BUTTON] == 1 && w[PRO_WAKE_ALERT] - w0[PRO_WAKE_ALERT] == 1);
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
-        {"journey", journey}, {"tabs_button_from_everywhere", tabs_button_from_everywhere}, 
+        {"journey", journey}, {"glass_measures", glass_measures}, {"tabs_button_from_everywhere", tabs_button_from_everywhere}, 
         {"swipe_steps_panes", swipe_steps_panes}, {"swipe_slow_does_nothing", swipe_slow_does_nothing},
         {"swipe_short_and_diagonal", swipe_short_and_diagonal}, 
         

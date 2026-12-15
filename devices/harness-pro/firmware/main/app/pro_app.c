@@ -210,7 +210,7 @@ static void leave(void)
     for (int i = 0; i < n; i++) perform(&q[i]);
     for (int i = 0; i < read_n; i++) pro_cable_send_notif_read(reads[i].agent, reads[i].token);
     for (int i = 0; i < ask_n; i++) pro_cable_needs_text(asks[i]);
-    if (wake) pro_app_wake();   // an alert: light a dark glass so its banner is seen
+    if (wake) pro_app_wake(PRO_WAKE_ALERT);   // an alert: light a dark glass so its banner is seen
     // And chime, unless muted, or while this boot runs a new image not confirmed yet: the first beep after an update
     // once hung the V3 Pro until the LP watchdog reset it, which rolled the image back (#4851).
     if (beep && !pro_settings_muted() && !atomic_load(&s_updating) && !fw_update_unconfirmed()) audio_beep();
@@ -1009,7 +1009,14 @@ void pro_app_sleep(void)
     if (s_renderer) xTaskNotifyGive(s_renderer);
 }
 
-void pro_app_wake(void)
+static atomic_uint s_wakes[PRO_WAKE_N];   // #5473: what lit a dark glass
+
+void pro_app_wake_counts(uint32_t out[PRO_WAKE_N])
+{
+    for (int i = 0; i < PRO_WAKE_N; i++) out[i] = atomic_load(&s_wakes[i]);
+}
+
+void pro_app_wake(pro_wake_t why)
 {
     // A wake by a person or an alert ends a timed wake's rest screen (#5465), the glass already lit or not.
     pro_app_lock();
@@ -1019,6 +1026,7 @@ void pro_app_wake(void)
     }
     pro_app_unlock();
     if (!atomic_exchange(&s_asleep, false)) return;
+    if ((unsigned)why < PRO_WAKE_N) atomic_fetch_add(&s_wakes[why], 1);
     pro_app_bump_activity();
     atomic_store(&s_force_frame, true);
     if (s_renderer) xTaskNotifyGive(s_renderer);
@@ -1037,7 +1045,7 @@ void pro_app_button_press(void)
     pro_app_lock();
     // A press on the rest screen (#5465) ends it, and does nothing else: what is under it was not on the glass.
     s_button_woke = pro_app_asleep() || pod_ui_resting(&s_pod);
-    if (s_button_woke) pro_app_wake();
+    if (s_button_woke) pro_app_wake(PRO_WAKE_BUTTON);
     else pro_app_bump_activity();
     const bool updating = pod_ui_updating(&s_pod);
     // A Reply still starting has no voice open yet: it ends as one that has, or the card would close under it and come back
@@ -1070,7 +1078,7 @@ void pro_app_button_hold(void)
 {
     pro_app_lock();
     if (!s_button_woke) {
-        if (pro_app_asleep()) pro_app_wake();
+        if (pro_app_asleep()) pro_app_wake(PRO_WAKE_BUTTON);
         else pro_app_sleep();
     }
     pro_app_unlock();
@@ -1165,8 +1173,24 @@ static void frames_log(const frame_stats_t *w)
     ESP_LOGI(TAG, "%s", line);
 }
 
+// #5473: the glass's lit and dark milliseconds since boot, by the state each step began in. Only time going forward counts.
+static uint32_t s_glass_last, s_awake_ms, s_dark_ms;
+
+void pro_app_glass_seconds(uint32_t *awake_s, uint32_t *dark_s)
+{
+    *awake_s = s_awake_ms / 1000;
+    *dark_s = s_dark_ms / 1000;
+}
+
 void pro_app_glass_tick(void)
 {
+    const uint32_t now = ms();
+    const int32_t step = (int32_t)(now - s_glass_last);
+    if (s_glass_last && step > 0) {
+        if (pro_app_asleep()) s_dark_ms += (uint32_t)step;
+        else s_awake_ms += (uint32_t)step;
+    }
+    s_glass_last = now;
     switch (pod_wake_due(pro_app_asleep(), ms(), atomic_load(&s_last_activity), atomic_load(&s_asleep_since))) {
         case POD_WAKE_SLEEP:
             pro_app_lock();
@@ -1175,7 +1199,7 @@ void pro_app_glass_tick(void)
             pro_app_unlock();
             break;
         case POD_WAKE_TIMED:
-            pro_app_wake();
+            pro_app_wake(PRO_WAKE_TIMED);
             pro_app_lock();
             pod_ui_timed_wake(&s_pod);
             change();
@@ -1214,6 +1238,14 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
              (unsigned long)link.expired_late, (unsigned long)link.tx_shed, (unsigned long)link.tx_dropped,
              (unsigned long)link.away_max_ms, (unsigned long)bad, (unsigned long)unknown,
              touch.controller_ok ? "" : " TOUCH-DEAD", pro_app_asleep() ? " asleep" : "");
+    // #5473, measure first: the seconds lit and dark since boot, and what lit a dark glass.
+    uint32_t awake_s, dark_s, wakes[PRO_WAKE_N];
+    pro_app_glass_seconds(&awake_s, &dark_s);
+    pro_app_wake_counts(wakes);
+    ESP_LOGI(TAG, "glass: awake_s=%lu asleep_s=%lu wakes touch=%lu button=%lu alert=%lu timed=%lu update=%lu",
+             (unsigned long)awake_s, (unsigned long)dark_s, (unsigned long)wakes[PRO_WAKE_TOUCH],
+             (unsigned long)wakes[PRO_WAKE_BUTTON], (unsigned long)wakes[PRO_WAKE_ALERT], (unsigned long)wakes[PRO_WAKE_TIMED],
+             (unsigned long)wakes[PRO_WAKE_UPDATE]);
     ram_telemetry_periodic("alive");   // the heap checkpoint, and every tenth time the long-lived tasks' stack marks
     frame_stats_t done;
     if (frame_stats_close(&s_frames, now, &done)) frames_log(&done);
@@ -1333,7 +1365,7 @@ void fw_update_ui_begin(const char *from, const char *to)
     snprintf(s_ota_from, sizeof s_ota_from, "%s", from ? from : "");
     snprintf(s_ota_to, sizeof s_ota_to, "%s", to ? to : "");
     ota_screen(s_ota_from, s_ota_to, 0, false);
-    pro_app_wake();   // a dark glass lights for it, and stays lit (pro_app_sleep refuses)
+    pro_app_wake(PRO_WAKE_UPDATE);   // a dark glass lights for it, and stays lit (pro_app_sleep refuses)
 }
 void fw_update_ui_pct(int pct) { ota_screen(s_ota_from, s_ota_to, pct < 0 ? 0 : pct, false); }
 void fw_update_ui_restarting(const char *to)

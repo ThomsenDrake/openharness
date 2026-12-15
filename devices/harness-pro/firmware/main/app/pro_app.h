@@ -26,7 +26,12 @@ void pro_app_touch_cancel(void);
 // ---- the screen's power. Idle for 300 s sleeps it; a touch or the power key wakes it. ----
 bool pro_app_asleep(void);
 void pro_app_sleep(void);
-void pro_app_wake(void);
+// What lit a dark glass (#5473), counted since boot for the alive line; a wake on a lit glass counts nothing.
+typedef enum { PRO_WAKE_TOUCH, PRO_WAKE_BUTTON, PRO_WAKE_ALERT, PRO_WAKE_TIMED, PRO_WAKE_UPDATE, PRO_WAKE_N } pro_wake_t;
+void pro_app_wake(pro_wake_t why);
+void pro_app_wake_counts(uint32_t out[PRO_WAKE_N]);
+// The seconds the glass was lit and dark since boot (#5473), tallied by pro_app_glass_tick.
+void pro_app_glass_seconds(uint32_t *awake_s, uint32_t *dark_s);
 // The one wake timer (#5465), a step of the render loop (at least once a second, asleep too): no touch for 5 min and
 // the glass sleeps; asleep 10 min and it wakes by itself, with no beep, to the card that is up or the rest screen.
 void pro_app_glass_tick(void);

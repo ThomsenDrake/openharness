@@ -11,7 +11,7 @@
 
 #include "app/pod_glue.h"
 #include "terminal.h"
-#include "sys/ram_line.h"
+#include "sys/ram_telemetry.h"
 
 // Bring Pod up and start the render task (24 KB stack, core 1, priority 5). Needs pro_display_init() to have run.
 void pro_app_start(void);

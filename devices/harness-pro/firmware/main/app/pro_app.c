@@ -26,7 +26,6 @@
 #include "sys/config_store.h"
 #include "sys/fw_update.h"
 #include "sys/last_words.h"
-#include "sys/meter.h"
 #include "sys/ram_telemetry.h"
 #include "task_stacks.h"
 #include "theme.h"

@@ -5,8 +5,7 @@
 #include <string.h>
 
 #include "cable/cable_link.h"
-#include "sys/meter.h"
-#include "sys/ram_line.h"
+#include "sys/ram_telemetry.h"
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)

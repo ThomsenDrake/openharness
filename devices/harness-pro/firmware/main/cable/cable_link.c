@@ -15,7 +15,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "hal/usb_serial_jtag_ll.h"
-#include "sys/meter.h"
+#include "sys/ram_telemetry.h"
 
 static const char *TAG = "cable";
 

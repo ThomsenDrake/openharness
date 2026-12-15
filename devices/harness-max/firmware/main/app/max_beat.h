@@ -17,6 +17,7 @@ typedef struct {
 typedef struct {
     uint32_t up_s, heap_kb, heap_min_kb, psram_kb, psram_min_kb;
     int touch_addr;                                             // < 0: no touch controller
+    uint32_t touch_reads, touch_read_timeouts, touch_read_max_ms;   // touch_health_stats() (#5471)
     bool session;                                               // pro_cable_connected()
     uint32_t seq_gaps, corrupt, discarded, isr_rx, ring_drop;   // pro_cable_seq_gaps(), cable_link_stats()
     // Talks from boot: started, sent, cancelled (✕ or a tap before the mic opened), cut by the 10 s silence rule, and
@@ -26,7 +27,7 @@ typedef struct {
     uint32_t ppa_cpu;   // max_display_ppa_cpu(): strips from boot the CPU turned; the PPA could not turn them safely
 } max_vitals_t;
 // The caller's line buffer: every number at UINT32_MAX fits.
-#define MAX_BEAT_LINE 448
+#define MAX_BEAT_LINE 544
 // A present that pushed pixels: its raster and whole-frame times.
 void max_beat_frame(max_beat_t *b, uint32_t raster_us, uint32_t frame_us);
 // The first call starts the clock; true when MAX_BEAT_MS have passed, which restarts it at now_ms.

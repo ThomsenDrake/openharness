@@ -447,7 +447,7 @@ describe('VibeSource', () => {
     expect(waiting).toMatchObject({ state: 'needs-you', app: 'vibe', host: 'vibe' })
     expect(source.waitingOn(waiting.id)).toBe('Approval needed')
     expect(idle).toMatchObject({ state: 'idle', resting: true, app: 'vibe', host: 'vibe' })
-    expect(source.voiceRefusal(active)).toBe('Type in Vibe for Desktop sessions.')
+    expect(source.voiceRefusal(active)).toBe('Type in Vibe for cloud sessions.')
 
     await source.focus(active)
     expect(focusDesktop).toHaveBeenCalledWith(
@@ -512,6 +512,62 @@ describe('VibeSource', () => {
     const waitingRes = await source.send(source.list()[0], 'hello', 'plain')
     expect(waitingRes.ok).toBe(false)
     if (!waitingRes.ok) expect(waitingRes.reason).toContain('waiting for your answer')
+    source.stop()
+  })
+
+  it('enables voice control for local Vibe Desktop sessions when vibe-app-server exposes a local peer, while keeping cloud sessions focus-only', async () => {
+    const vibeHome = tempVibeHome()
+    const localId = '88888888-8888-4888-8888-888888888881'
+    const cloudId = '01a27a0e-f724-753e-bcc9-f6c41c10b6ce'
+    writeFixture(vibeHome, { id: localId, pid: 80001, status: 'idle', title: 'Local Desktop Voice', desktop: true })
+    const prompts: Array<{ pid: number; sessionId: string; text: string }> = []
+    let nextOutcome: 'sent' | 'busy' | 'waiting' | 'gone' | 'failed' = 'sent'
+    const rows: ProcessName[] = [
+      { pid: 80001, ppid: 80000, executable: '/Applications/Vibe.app/Contents/Resources/bin/vibe-app-server/vibe-app-server' },
+      { pid: 80000, ppid: 1, executable: '/Applications/Vibe.app/Contents/MacOS/Vibe' },
+    ]
+    const { deps } = makeDeps(vibeHome, {
+      processes: async () => rows,
+      alive: (pid) => pid === 80001,
+      appServer: {
+        hasPeer: (pid) => pid === 80001,
+        prompt: async (pid, sessionId, text) => {
+          prompts.push({ pid, sessionId, text })
+          return nextOutcome
+        },
+      },
+      cloud: {
+        watch: [],
+        store: {
+          there: () => true,
+          read: () => ({
+            ok: true,
+            sessions: [{ id: cloudId, projectId: 'proj-1', title: 'Cloud Desktop', status: 'idle', updatedAt: 1700000001000 }],
+          }),
+        },
+      },
+    })
+    const source = new VibeSource(deps)
+    await source.start()
+
+    const local = source.list().find((a) => a.sessionId === localId)!
+    const cloud = source.list().find((a) => a.sessionId === cloudId)!
+    expect(source.capabilities(local)).toEqual({ status: true, voice: true, focus: true, answer: false })
+    expect(source.takesCard(local)).toBe(true)
+    expect(source.voiceRefusal(local)).toBeUndefined()
+    expect(source.capabilities(cloud)).toEqual({ status: true, voice: false, focus: true, answer: false })
+    expect(source.voiceRefusal(cloud)).toBe('Type in Vibe for cloud sessions.')
+    expect(await source.send(cloud, 'hello')).toEqual({ ok: false, reason: 'Type in Vibe for cloud sessions.' })
+
+    expect(await source.send(local, 'ship the PR')).toEqual({ ok: true })
+    expect(prompts).toEqual([{ pid: 80001, sessionId: localId, text: 'ship the PR' }])
+
+    nextOutcome = 'busy'
+    expect(await source.send(local, 'again')).toMatchObject({ ok: false, busy: true })
+    nextOutcome = 'waiting'
+    expect(await source.send(local, 'again')).toMatchObject({ ok: false, reason: expect.stringContaining('waiting for your answer') })
+    nextOutcome = 'gone'
+    expect(await source.send(local, 'again')).toMatchObject({ ok: false, reason: expect.stringContaining('did not answer') })
     source.stop()
   })
 })

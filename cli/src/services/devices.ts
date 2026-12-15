@@ -88,6 +88,7 @@ import { watchSocket } from '../cable/hosts/unixSocket.js'
 import { clientPid, createVscodeAdapter, createVscodeClientAdapter, termPid } from '../cable/hosts/vscode.js'
 import { createVibeAppAdapter, createVibeCliActions } from '../cable/hosts/vibeApp.js'
 import { vibeCloudOption, type VibeCloudStore } from '../cable/hosts/vibeCloudStore.js'
+import { createVibeServerClient, type VibeServerClient } from '../cable/hosts/vibeServerClient.js'
 import { VibeSource } from '../cable/hosts/vibeSource.js'
 import { readForeground, readProcessParents, vscodeStreams, type VscodeTerminal, type VscodeTerminalsDeps } from '../cable/hosts/vscodeTerminals.js'
 import { createWeztermAdapter, createWeztermTabAdapter } from '../cable/hosts/wezterm.js'
@@ -218,6 +219,7 @@ export interface DevicesDeps {
   vibeHome?: string
   vibeProcesses?: () => Promise<readonly ProcessName[]>
   vibeCloudStore?: Pick<VibeCloudStore, 'there' | 'read'>
+  vibeServer?: VibeServerClient
   /** For this service's tests: the watch on the Claude app's store and the ChatGPT app's Codex home; `watchNearest`
    *  (cable/hosts/folderWatch.ts) by default. */
   watchStore?: (folders: readonly string[], changed: (file?: string) => void) => () => void
@@ -1367,8 +1369,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     selectTab: (tab, raise) => tabs.select(tab, raise),
     noteMove,
   })
+  const vibeHome = deps.vibeHome ?? env.VIBE_HOME
   const vibeSource = observed ? new VibeSource({
-    vibeHome: deps.vibeHome ?? env.VIBE_HOME,
+    vibeHome,
     home: accountHome(),
     platform: apps.platform,
     watch: deps.watchStore ?? watchNearest,
@@ -1387,6 +1390,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     herdrTerminal: hookIds ? (pid) => hcSource?.terminalOf(pid) : undefined,
     vscodeTerminal: (pid) => vscode.terminalOf(pid) !== undefined,
     cloud: vibeCloudOption(apps.platform, process.env, accountHome(), deps.vibeCloudStore),
+    appServer: deps.vibeServer ?? createVibeServerClient({ vibeHome, platform: apps.platform }),
     focusDesktop: (paneId, agentId) => {
       noteMove()
       return opener.open(agentId, { bundle: APP_BUNDLES.vibe, pane: vibePane(paneId) })

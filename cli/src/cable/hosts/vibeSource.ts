@@ -31,6 +31,7 @@ import {
 } from './types.js'
 import { vibePaneKey } from './vibeApp.js'
 import { cloudPaneIdOf, VIBE_CLOUD_WATCHED, type VibeCloudStore } from './vibeCloudStore.js'
+import type { VibeServerClient } from './vibeServerClient.js'
 
 const GAP_MS = 250
 const MAX_LOCKS = 64
@@ -79,6 +80,7 @@ const VIBE_HOOK_CONTROL = /[\u0000-\u001f\u007f]/
 const VIBE_HOOK_SESSION = /^[A-Za-z0-9._-]{1,128}$/
 
 export const VIBE_DESKTOP_VOICE_REFUSAL = 'Type in Vibe for Desktop sessions.'
+export const VIBE_CLOUD_VOICE_REFUSAL = 'Type in Vibe for cloud sessions.'
 
 export function parseVibeHookEvent(message: Record<string, unknown>): VibeHookEvent | null {
   const { sessionId, event, tool, summary, cwd, hints } = message
@@ -141,6 +143,7 @@ export interface VibeSourceDeps {
     watch: readonly string[]
     store: Pick<VibeCloudStore, 'there' | 'read'>
   }
+  appServer?: VibeServerClient
   focusDesktop(paneId: string, agentId: string): Promise<boolean>
   canShowDesktop(paneId: string): boolean
   showDesktop(paneId: string, agentId: string): Promise<PaneSwitch>
@@ -167,6 +170,8 @@ interface Row {
   desktop: boolean
   cloud?: boolean
   desktopPaneId?: string
+  desktopVoice?: boolean
+  serverPid?: number
   cliTarget?: VibeCliTarget
   rawState: 'working' | 'idle' | 'error'
   cloudWaitingOn?: string
@@ -201,9 +206,9 @@ function mapStatus(status: VibeUnifiedSummary['status']): 'working' | 'idle' | '
 }
 
 function shape(rows: readonly Row[]): string {
-  return JSON.stringify(rows.map(({ agent, desktop, cloud, desktopPaneId, cliTarget, cloudWaitingOn }) => [
+  return JSON.stringify(rows.map(({ agent, desktop, cloud, desktopPaneId, desktopVoice, cliTarget, cloudWaitingOn }) => [
     agent.id, agent.name, agent.cwd, agent.host, agent.app, agent.nest, agent.state, agent.resting,
-    agent.unseenDone, agent.lastAnswer, desktop, cloud, desktopPaneId, cliTarget?.pane?.adapter,
+    agent.unseenDone, agent.lastAnswer, desktop, cloud, desktopPaneId, desktopVoice, cliTarget?.pane?.adapter,
     cliTarget?.pane?.id, cliTarget?.tab?.tty, cloudWaitingOn,
   ]))
 }
@@ -298,20 +303,25 @@ export class VibeSource implements HostSource {
     if (!row) return { status: true, voice: false, focus: false, answer: false }
     const focus = (row.desktop && row.desktopPaneId !== undefined)
       || (row.cliTarget !== undefined && this.deps.focusCli !== undefined)
-    const voice = !row.desktop && row.cliTarget !== undefined && (this.deps.canTypeCli?.(row.cliTarget) ?? false)
+    const voice = row.desktop
+      ? Boolean(row.desktopVoice && !row.cloud && row.serverPid !== undefined && this.deps.appServer)
+      : row.cliTarget !== undefined && (this.deps.canTypeCli?.(row.cliTarget) ?? false)
     return { status: true, voice, focus, answer: false }
   }
 
   takesCard(agent: HostAgent): boolean {
     const row = this.rows.get(agent.id)
-    if (!row || row.desktop || !row.cliTarget) return false
+    if (!row) return false
+    if (row.desktop) return Boolean(row.desktopVoice && !row.cloud && row.serverPid !== undefined && this.deps.appServer)
+    if (!row.cliTarget) return false
     return this.deps.pinsCli?.(row.cliTarget) ?? false
   }
 
   voiceRefusal(agent: HostAgent): string | undefined {
     const row = this.rows.get(agent.id)
     if (!row) return undefined
-    if (row.desktop) return VIBE_DESKTOP_VOICE_REFUSAL
+    if (row.cloud) return VIBE_CLOUD_VOICE_REFUSAL
+    if (row.desktop && !row.desktopVoice) return VIBE_DESKTOP_VOICE_REFUSAL
     return undefined
   }
 
@@ -320,7 +330,25 @@ export class VibeSource implements HostSource {
     const row = this.rows.get(agent.id)
     const name = row?.agent.name ?? agent.name
     if (!row) return { ok: false, reason: `${name} did not answer.` }
-    if (row.desktop) return { ok: false, reason: VIBE_DESKTOP_VOICE_REFUSAL }
+    if (row.desktop) {
+      if (row.cloud) return { ok: false, reason: VIBE_CLOUD_VOICE_REFUSAL }
+      if (!row.desktopVoice || row.serverPid === undefined || !this.deps.appServer) {
+        return { ok: false, reason: VIBE_DESKTOP_VOICE_REFUSAL }
+      }
+      if (row.agent.state === 'needs-you') {
+        return { ok: false, reason: `${name} is waiting for your answer in ${agentPlaceName(row.agent)}.` }
+      }
+      if (row.agent.state === 'working') {
+        return { ok: false, reason: `${name} is busy. Say it when it is done.`, busy: true }
+      }
+      const outcome = await this.deps.appServer.prompt(row.serverPid, row.sessionId, text)
+      if (outcome === 'sent') return { ok: true }
+      if (outcome === 'busy') return { ok: false, reason: `${name} is busy. Say it when it is done.`, busy: true }
+      if (outcome === 'waiting') {
+        return { ok: false, reason: `${name} is waiting for your answer in ${agentPlaceName(row.agent)}.` }
+      }
+      return { ok: false, reason: `${name} did not answer.` }
+    }
     const target = row.cliTarget
     if (!target || !this.deps.typeCli || !(this.deps.canTypeCli?.(target) ?? false)) {
       return { ok: false, reason: `${name} did not answer.` }
@@ -596,10 +624,13 @@ export class VibeSource implements HostSource {
           }
 
           if (item.desktop) {
+            const desktopVoice = this.deps.appServer?.hasPeer(item.lease.processId) ?? false
             localRows.push({
               sessionId: item.lease.sessionId,
               desktop: true,
               desktopPaneId: item.lease.sessionId,
+              desktopVoice,
+              serverPid: item.lease.processId,
               rawState,
               agent: {
                 id: agentId,

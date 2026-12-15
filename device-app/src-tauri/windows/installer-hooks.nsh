@@ -466,7 +466,6 @@ Var HarnessMovedAside
 ; template's RMDir, which removes only an empty folder, so the install folder goes too. One still in use is marked to
 ; go at the next restart, so the uninstall goes on without it.
 !macro NSIS_HOOK_PREUNINSTALL
-  Delete /REBOOTOK "$INSTDIR\${HARNESS_ASIDE}"
 !macroend
 
 ; An install that fails after the update moved harness-device.exe aside, at the copy or after it, puts the old one back,

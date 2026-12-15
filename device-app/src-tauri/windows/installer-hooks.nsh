@@ -494,7 +494,6 @@ Function .onInstFailed
     ${If} $0 <> 0
       StrCpy $HarnessMovedAside 0
       !insertmacro HARNESS_LOG "update: install failed; ${HARNESS_EXE} put back (code update-install-failed)"
-      !insertmacro HARNESS_START_HELD
     ${Else}
       !insertmacro HARNESS_LOG "update: install failed: ${HARNESS_EXE} not put back (code update-put-back)"
     ${EndIf}

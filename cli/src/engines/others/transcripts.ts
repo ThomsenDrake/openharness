@@ -158,6 +158,8 @@ async function fileHistory(engine: OtherEngine, transcriptPath: string, sessionI
           ? code('pi').piMessagesToEvents(lines)
           : engine === 'omp'
           ? code('omp').ompMessagesToEvents(lines)
+          : engine === 'vibe'
+          ? code('vibe').vibeMessagesToEvents(lines)
           : code('commandcode').commandcodeMessagesToEvents(lines)
     return { events: fullEvents, timestamp, ...truncated }
   }
@@ -195,6 +197,8 @@ async function fileHistory(engine: OtherEngine, transcriptPath: string, sessionI
         ? code('pi').windowPiLines(lines, { limit, before })
         : engine === 'omp'
           ? code('omp').windowOmpLines(lines, { limit, before })
+        : engine === 'vibe'
+          ? code('vibe').windowVibeLines(lines, { limit, before })
           : code('commandcode').windowCommandCodeLines(lines, { limit, before })
   if (w.staleCursor) return { events: [], timestamp, hasMore: false, oldestCursor: null, staleCursor: true, ...truncated }
   const events = engine === 'cursor'
@@ -209,6 +213,8 @@ async function fileHistory(engine: OtherEngine, transcriptPath: string, sessionI
         ? code('pi').piMessagesToEvents(w.window)
         : engine === 'omp'
           ? code('omp').ompMessagesToEvents(w.window)
+        : engine === 'vibe'
+          ? code('vibe').vibeMessagesToEvents(w.window)
           : code('commandcode').commandcodeMessagesToEvents(w.window)
   // muse and amp are answered above and never reach here, so both are absent by design.
   // Older pages must not inject a spurious end-of-transcript marker mid-scroll.
@@ -241,6 +247,7 @@ async function lastTurn(engine: OtherEngine, session: TranscriptSession): Promis
   if (engine === 'copilot') return (await loadEngine('copilot'))?.lastCopilotTurnText(lines) ?? null
   if (engine === 'pi') return (await loadEngine('pi'))?.lastPiTurnText(lines) ?? null
   if (engine === 'omp') return (await loadEngine('omp'))?.lastOmpTurnText(lines) ?? null
+  if (engine === 'vibe') return (await loadEngine('vibe'))?.lastVibeTurnText(lines) ?? null
   return (await loadEngine('commandcode'))?.lastCommandCodeTurnText(lines) ?? null
 }
 

@@ -141,6 +141,12 @@ export const ENGINE_INSTALL: Readonly<Record<ProcessEngine, EngineInstallRecipe>
     source: 'https://openclaw.ai/',
     executable: { names: ['openclaw'], npmGlobal: true },
   },
+  vibe: {
+    command: 'curl -LsSf https://mistral.ai/vibe/install.sh | bash',
+    fallback: 'uv tool install mistral-vibe',
+    source: 'https://github.com/mistralai/mistral-vibe',
+    executable: { names: ['vibe'], homeRelativePaths: ['.local/bin/vibe'] },
+  },
 }
 
 /**
@@ -174,6 +180,7 @@ export const ENGINE_WINDOWS_INSTALL: Readonly<Record<ProcessEngine, WindowsInsta
   agy: { powershell: 'https://antigravity.google/cli/install.ps1', programs: ['agy\\bin\\agy'] },
   copilot: { npm: '@github/copilot' },
   openclaw: { npm: 'openclaw' },
+  vibe: { powershell: 'https://mistral.ai/vibe/install.ps1', programs: ['~\\.local\\bin\\vibe'] },
 }
 
 const WINDOWS_OF = new Map((Object.keys(ENGINE_INSTALL) as ProcessEngine[]).map((engine) => [ENGINE_INSTALL[engine], ENGINE_WINDOWS_INSTALL[engine]]))

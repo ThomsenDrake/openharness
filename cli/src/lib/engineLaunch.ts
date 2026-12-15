@@ -63,6 +63,7 @@ export const BYPASS_PERMISSION_FLAGS: Readonly<Record<AgentEngine, string[] | nu
   copilot: null,
   // OpenClaw's tools run in its Gateway under the Gateway's own exec policy; the TUI has no flag for it.
   openclaw: null,
+  vibe: ['--auto-approve'],
   // A shell has no permissions to bypass.
   terminal: null,
 }
@@ -128,6 +129,7 @@ export const FIRST_PROMPT_ARGS: Readonly<Record<AgentEngine, readonly string[] |
   agy: null,
   copilot: null,
   openclaw: OPENCLAW_LAUNCH.firstPrompt,
+  vibe: null,
   terminal: null,
 }
 
@@ -196,6 +198,7 @@ export const NAMED_AGENT_ARGS: Readonly<Record<AgentEngine, readonly string[] | 
   copilot: null,
   // OpenClaw's agents are its own state (`agent:<id>:…` keys), not personas a pane opens as.
   openclaw: null,
+  vibe: null,
   terminal: null,
 }
 
@@ -373,6 +376,7 @@ export const LAUNCH_RESUME_FLAG: Readonly<Partial<Record<AgentEngine, string[]>>
   agy: ['--conversation'],
   copilot: ['--resume'],
   devin: ['--resume'],
+  vibe: ['--resume'],
   // No flag: the full key is the TUI's positional target, after its `tui` (OPENCLAW_LAUNCH).
   openclaw: [],
 }

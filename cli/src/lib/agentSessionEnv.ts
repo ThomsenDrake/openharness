@@ -20,6 +20,7 @@ export const AGENT_SESSION_VARIABLES: ReadonlySet<string> = new Set([
   // that app session, and a tap on the dial would open the app on it (cable/hosts/open.ts).
   'CLAUDE_CODE_HOST_SESSION_ID',
   'CODEX_THREAD_ID', 'CODEX_CI', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'CODEX_ESCALATE_SOCKET',
+  'VIBE_SESSION',
 ])
 
 /**

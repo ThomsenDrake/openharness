@@ -2081,7 +2081,7 @@ describe('harness device notify', () => {
   })
 
   it('the usage names notify', () => {
-    expect(DEVICE_USAGE).toContain('harness device notify "<question>" [--suggest "<recommendation>"] [--waiting|--proceeding] [--json]')
+    expect(DEVICE_USAGE).toContain('harness device notify "<question>" [--suggest "<recommendation>"] [--waiting|--proceeding] [--engine <name>] [--session-id <id>] [--json]')
     expect(DEVICE_USAGE).toContain('--list [--json]')
     expect(DEVICE_USAGE).toContain('--done <id>|all')
   })

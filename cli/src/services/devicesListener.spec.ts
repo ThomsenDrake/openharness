@@ -17,7 +17,7 @@ import {
   NOTICE_PER_SECOND, noticeDoneHandler, noticeHandler, noticeListHandler, NOTIFY_MAX_BYTES, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, nudgeHandler, type NudgeAnswer, type NudgeAsk,
   NOTIFY_PER_SECOND, notifyHandler, openDevicesListener, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, quotaHandler, ORCA_FRONT_MAX_BYTES, ORCA_FRONT_MAX_TERMINALS, ORCA_FRONT_MAX_WORKSPACE, ORCA_FRONT_PER_SECOND, orcaFrontHandler,
   REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
-  TABS_MAX_BYTES, TABS_PER_SECOND, tabsStream, WRITES_PENDING, WROTE_MAX_BYTES, WROTE_PER_SECOND,
+  TABS_MAX_BYTES, TABS_PER_SECOND, tabsStream, VIBE_EVENT_MAX_BYTES, VIBE_EVENT_PER_SECOND, vibeEventHandler, WRITES_PENDING, WROTE_MAX_BYTES, WROTE_PER_SECOND,
   type DevicesListener, type ListenerHandler, type ListenerStream, type ListenerStreamHandler, type NoticeWho, type StreamEnd,
 } from './devicesListener.js'
 import type { TabsWrite } from '../cable/hosts/tabsLines.js'
@@ -1564,7 +1564,7 @@ describe('front', () => {
     for (const app of [...APP_IDS, FRONT_NONE]) expect(handler.handle({ type: 'front', app }, gone), app).toBeUndefined()
     expect(fronts).toEqual([...APP_IDS, FRONT_NONE])
     expect(fronts).toContain('terminal')
-    expect(fronts).toHaveLength(20)
+    expect(fronts).toHaveLength(21)
   })
 
   it('front refuses an unknown app id', () => {
@@ -3146,5 +3146,41 @@ describe('notify', () => {
     expect(handler).toMatchObject({ maxBytes: NOTIFY_MAX_BYTES, perSecond: NOTIFY_PER_SECOND })
     expect([NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND]).toEqual([64, 2])
     expect(Buffer.byteLength('{"type":"notify","mode":"full"}')).toBeLessThanOrEqual(NOTIFY_MAX_BYTES)
+  })
+})
+
+describe('vibeEvent', () => {
+  const gone = new AbortController().signal
+
+  it('forwards valid vibe hook events and refuses malformed bodies', () => {
+    const seen: unknown[] = []
+    const handler = vibeEventHandler((event) => { seen.push(event) })
+    expect(handler).toMatchObject({ maxBytes: VIBE_EVENT_MAX_BYTES, perSecond: VIBE_EVENT_PER_SECOND })
+    expect(handler.handle({
+      type: 'vibeEvent',
+      sessionId: 'b3eaf16a-e751-3066-ea4b-e37c803e55fa',
+      event: 'approval_requested',
+      tool: 'file_system.bash',
+      summary: 'Run tests',
+    }, gone)).toBeUndefined()
+    expect(handler.handle({
+      type: 'vibeEvent',
+      sessionId: 'b3eaf16a-e751-3066-ea4b-e37c803e55fa',
+      event: 'turn_completed',
+    }, gone)).toBeUndefined()
+    expect(handler.handle({ type: 'vibeEvent', sessionId: '../bad', event: 'question_asked' }, gone)).toBe(REFUSED)
+    expect(handler.handle({ type: 'vibeEvent', sessionId: 'sess-1', event: 'unknown' }, gone)).toBe(REFUSED)
+    expect(seen).toEqual([
+      {
+        sessionId: 'b3eaf16a-e751-3066-ea4b-e37c803e55fa',
+        event: 'approval_requested',
+        tool: 'file_system.bash',
+        summary: 'Run tests',
+      },
+      {
+        sessionId: 'b3eaf16a-e751-3066-ea4b-e37c803e55fa',
+        event: 'turn_completed',
+      },
+    ])
   })
 })

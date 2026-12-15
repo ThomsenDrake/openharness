@@ -768,6 +768,10 @@ export const ENGINE_PROCESS_SIGNATURES: Readonly<Record<RegisteredSession['engin
     basenames: [/^openclaw$/],
     entrypoints: [/(?:^|[\/\\])openclaw[\/\\]openclaw\.mjs$/],
   },
+  vibe: {
+    basenames: [/^vibe$/, /^vibe-app-server$/, /^vibe-app-serve$/],
+    entrypoints: [/[\/\\]\.local[\/\\]bin[\/\\]vibe$/, /(?:^|[\/\\])mistral[-_]vibe(?:[\/\\]|$)/],
+  },
   // A terminal is a shell, and a shell is what every pane starts as — so nothing matches it, ever.
   // Discovery walks PROCESS_ENGINES and never asks; this entry exists for the Record's sake.
   terminal: { basenames: [], entrypoints: [] },
@@ -979,6 +983,7 @@ const RESUME_ARGS: Partial<Record<RegisteredSession['engine'], { flags: readonly
   // `copilot --resume=<id>` and `--session-id <id>`; bare `--resume`/`--continue` name nothing and
   // fall through to the directory scan in sessionRepair.
   copilot: { flags: ['--resume', '--session-id'], id: /^[0-9a-f-]{16,}$/i },
+  vibe: { flags: ['--resume', '--session-id'], id: /^[0-9a-f-]{16,}$/i },
 }
 
 /**

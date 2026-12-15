@@ -3,6 +3,9 @@
  * by the command's own environment, and the devices' answer printed (docs/plans/2026-11-22-needs-you-notify-design.md).
  * The devices are a spy: the listener's side is in services/devices.spec.ts.
  */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { composeNotice, NOTICE_FULL, NOTICE_LIST_ANSWER_MAX } from '../lib/dialNotice.js'
 import { formatAge, NOTICE_USAGE, noticeCaller, runNotice, type NoticeDeps } from './notice.js'
@@ -141,7 +144,7 @@ describe('harness device notify', () => {
   })
 
   it('the usage names the flags', () => {
-    expect(NOTICE_USAGE).toBe('harness device notify "<question>" [--suggest "<recommendation>"] [--waiting|--proceeding] [--json]  for an agent: ring the dial when it needs the person to decide or act; --list [--json] shows your open cards, --done <id>|all closes them')
+    expect(NOTICE_USAGE).toBe('harness device notify "<question>" [--suggest "<recommendation>"] [--waiting|--proceeding] [--engine <name>] [--session-id <id>] [--json]  for an agent: ring the dial when it needs the person to decide or act; --list [--json] shows your open cards, --done <id>|all closes them')
   })
 
   it("notify prints shown and the card's id", async () => {
@@ -277,5 +280,77 @@ describe('--list and --done', () => {
 
   it('formatAge: seconds under a minute, minutes under an hour, else hours', () => {
     expect([0, 59, 60, 3599, 3600, 86_399].map(formatAge)).toEqual(['0s', '59s', '1m', '59m', '1h', '23h'])
+  })
+
+  it('associates notices, --list, and --done with Mistral Vibe via --engine/--session-id or VIBE_SESSION=1', async () => {
+    const vibeHome = mkdtempSync(join(tmpdir(), 'vibe-notice-spec-'))
+    try {
+      const sessionId = 'b3eaf16a-e751-3066-ea4b-e37c803e55fa'
+      const activeDir = join(vibeHome, 'logs', 'session', 'active')
+      const unifiedDir = join(vibeHome, 'logs', 'session', 'unified', sessionId)
+      mkdirSync(activeDir, { recursive: true })
+      mkdirSync(unifiedDir, { recursive: true })
+      writeFileSync(join(activeDir, `${sessionId}.lock.json`), JSON.stringify({
+        lease_version: 1,
+        process_id: process.pid,
+        session_id: sessionId,
+      }))
+      writeFileSync(join(unifiedDir, 'listing-summary.json'), JSON.stringify({
+        summary_version: 1,
+        entry: {
+          session_id: sessionId,
+          session: { id: sessionId, title: 'Vibe work', status: { type: 'running' }, updatedAt: 1700000001000 },
+          metadata: { cwd: '/Users/dev/vibe-repo', parent_session_id: null },
+          identity: { kind: 'root', parent_session_id: null },
+        },
+      }))
+
+      expect(noticeCaller({ VIBE_SESSION: '1', VIBE_HOME: vibeHome }, '/Users/dev/vibe-repo')).toEqual({
+        engine: 'vibe',
+        sessionId,
+        folder: 'vibe-repo',
+      })
+      expect(noticeCaller({ VIBE_SESSION: '1', VIBE_HOME: join(vibeHome, 'missing') }, '/Users/dev/vibe-repo')).toEqual({
+        engine: 'vibe',
+        folder: 'vibe-repo',
+      })
+
+      const explicit = await notify(['Deploy now?', '--waiting', '--engine', 'vibe', '--session-id', sessionId], { result: 'shown', id: '3f9a1c2e' }, {
+        env: {},
+        cwd: '/Users/dev/vibe-repo',
+      })
+      expect(explicit.sent).toEqual([{
+        type: 'notice',
+        engine: 'vibe',
+        sessionId,
+        folder: 'vibe-repo',
+        text: 'Waiting · Deploy now?',
+      }])
+
+      const listed = await notify(['--list'], { cards: [] }, {
+        env: { VIBE_SESSION: '1', VIBE_HOME: vibeHome },
+        cwd: '/Users/dev/vibe-repo',
+      })
+      expect(listed.sent).toEqual([{
+        type: 'noticeList',
+        engine: 'vibe',
+        sessionId,
+        folder: 'vibe-repo',
+      }])
+
+      const done = await notify(['--done', '3f9a1c2e'], { closed: 1 }, {
+        env: { VIBE_SESSION: '1', VIBE_HOME: vibeHome },
+        cwd: '/Users/dev/vibe-repo',
+      })
+      expect(done.sent).toEqual([{
+        type: 'noticeDone',
+        engine: 'vibe',
+        sessionId,
+        folder: 'vibe-repo',
+        id: '3f9a1c2e',
+      }])
+    } finally {
+      rmSync(vibeHome, { recursive: true, force: true })
+    }
   })
 })

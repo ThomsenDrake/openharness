@@ -60,3 +60,14 @@ export function chatGptPlaces(platform: NodeJS.Platform, appsDir: string | undef
   if (platform === 'linux') return [posix.join(apps ?? '/usr/lib', 'chatgpt', 'ChatGPT')]
   return []
 }
+
+export function vibeWatchRoots(vibeHome: string, home: string, platform: NodeJS.Platform = process.platform): {
+  active: ClaudeStoreRoot
+  unified: ClaudeStoreRoot
+} {
+  const path = platform === 'win32' ? win32 : posix
+  return {
+    active: chained(path, home, vibeHome, ['logs', 'session', 'active']),
+    unified: chained(path, home, vibeHome, ['logs', 'session', 'unified']),
+  }
+}

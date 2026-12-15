@@ -2256,7 +2256,7 @@ function mergeRuntimes(current, observed) {
 // missing, so one terminal open on the machine was enough (e2e/hookclient.e2e.ts).
 const REGISTRY_ENGINES = new Set([
   'claude', 'codex', 'cursor', 'opencode', 'pi', 'omp', 'hermes', 'commandcode', 'devin', 'muse', 'amp', 'kilo', 'grok',
-  'agy', 'copilot', 'openclaw', 'terminal',
+  'agy', 'copilot', 'openclaw', 'vibe', 'terminal',
 ])
 
 // Each engine's name in a sentence: the daemon's engineName (src/lib/agentNames.ts), which the hook cannot
@@ -2265,7 +2265,7 @@ const REGISTRY_ENGINES = new Set([
 const ENGINE_NAMES = {
   claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', opencode: 'OpenCode', pi: 'Pi', omp: 'Oh My Pi', hermes: 'Hermes',
   commandcode: 'Command Code', devin: 'Devin', muse: 'Muse', amp: 'Amp', kilo: 'Kilo', grok: 'Grok', agy: 'Antigravity',
-  copilot: 'Copilot', openclaw: 'OpenClaw', terminal: 'Terminal',
+  copilot: 'Copilot', openclaw: 'OpenClaw', vibe: 'Mistral Vibe', terminal: 'Terminal',
 }
 
 // ---- AskUserQuestion's questions, as the daemon is told them (src/hookNotify.question.spec.ts) ----

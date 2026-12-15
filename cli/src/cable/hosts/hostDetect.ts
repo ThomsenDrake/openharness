@@ -20,6 +20,7 @@ export const APP_BUNDLES: Readonly<Record<string, string>> = {
   warp: 'dev.warp.Warp-Stable',
   claude: 'com.anthropic.claudefordesktop',
   codex: 'com.openai.codex',
+  vibe: 'ai.mistral.lechat.desktop',
   // The Rex app's (its Info.plist, 2026-11-25). Its panes carry no __CFBundleIdentifier: TERM_PROGRAM names it there.
   rex: 'com.superlogical.rex',
 }
@@ -43,6 +44,7 @@ const NAMES: Record<string, string> = {
   claude: 'Claude',
   codex: 'ChatGPT',
   opencode: 'opencode',
+  vibe: 'Vibe',
   terminal: 'Terminal',
 }
 
@@ -253,6 +255,7 @@ export function detectHost(hints: Record<string, string>): string {
   if (bundle === APP_BUNDLES.cursor) return 'cursor'
   if (bundle === APP_BUNDLES.claude) return 'claude'
   if (bundle === APP_BUNDLES.codex) return 'codex'
+  if (bundle === APP_BUNDLES.vibe) return 'vibe'
   if (program === 'iTerm.app' || bundle === APP_BUNDLES.iterm) return 'iterm'
   if (program === 'Apple_Terminal' || bundle === APP_BUNDLES['terminal-app']) return 'terminal-app'
   if (program === 'ghostty' || bundle === APP_BUNDLES.ghostty) return 'ghostty'

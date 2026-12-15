@@ -275,7 +275,7 @@ export class Notices {
   notify(ask: NoticeAsk): NoticeOutcome {
     // Counted by the engine, the outcome and the line's kind only: the text, session and folder are the person's own.
     const answer = (result: NoticeResult, card?: NoticeOutcome['card']): NoticeOutcome => {
-      this.deps.count(ask.engine ?? 'agent', result, noticeKind(ask.text))
+      this.deps.count(ask.engine === 'claude' || ask.engine === 'codex' ? ask.engine : 'agent', result, noticeKind(ask.text))
       return card ? { result, card } : { result }
     }
     // With no dial a notice is nobody's: it must not use up the agent's minute for when one attaches.

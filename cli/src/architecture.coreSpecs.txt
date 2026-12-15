@@ -406,6 +406,7 @@ engines/screenQuestionMask.spec.ts
 engines/sessionStore.golden.spec.ts
 engines/transcriptBindings.spec.ts
 engines/transcriptReads.golden.spec.ts
+engines/vibe/vibe.spec.ts
 engines/windowsHomes.spec.ts
 engines/worker/backgroundJobRequests.spec.ts
 engines/worker/liveProtocol.spec.ts

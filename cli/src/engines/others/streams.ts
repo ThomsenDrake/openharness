@@ -408,6 +408,7 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
       case 'copilot': return new (code as InProcessModules['copilot']).CopilotNormalizer()
       case 'pi': return new (code as InProcessModules['pi']).PiNormalizer('live')
       case 'omp': return new (code as InProcessModules['omp']).OmpNormalizer('live')
+      case 'vibe': return new (code as InProcessModules['vibe']).VibeNormalizer('live')
       default: return new (code as InProcessModules['commandcode']).CommandCodeNormalizer('live')
     }
   }

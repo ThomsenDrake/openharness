@@ -43,13 +43,13 @@ export const CODEX_NOT_SET_UP = '0.0.0'
 export interface DialSkillHomes { claude: string[]; codex: string[] }
 
 /** What `harness device <engine|vscode|cursor|orca> disable` removed; a key is absent when it removed nothing. */
-export interface DialRemoved { claude?: true; codex?: true; vscode?: true; cursor?: true; orca?: true }
+export interface DialRemoved { claude?: true; codex?: true; vibe?: true; vscode?: true; cursor?: true; orca?: true }
 
 /** [orca]: the version of Orca's plugin that last set it up or found it removed; [orcaHeld]: the one held for asking
  *  more access. [pluginHomes]: the Orca homes the devices turned Claude Code's plugin on in, by real path.
  *  [codexPlugin]: a Codex home's real path to the CLI version that last set Harness Device's plugin up there, or to
  *  CODEX_NOT_SET_UP; absent when empty. */
-export interface DialSetupRecord { dial: boolean; plugin?: string; vscode?: string; cursor?: string; orca?: string; orcaHeld?: string; homes: DialSkillHomes; pluginHomes: string[]; codexPlugin?: Record<string, string> }
+export interface DialSetupRecord { dial: boolean; plugin?: string; vscode?: string; cursor?: string; orca?: string; orcaHeld?: string; vibeRemoved?: true; homes: DialSkillHomes; pluginHomes: string[]; codexPlugin?: Record<string, string> }
 
 /** A file read: [unread] when it is there but could not be read (EACCES, EIO, EMFILE), so it reads as empty, and
  *  nothing may be written from that read: it would lose what the file holds. */
@@ -179,6 +179,7 @@ const removedOf = (file: Record<string, unknown>): DialRemoved => {
   const removed: DialRemoved = {}
   if (marks.claude === true) removed.claude = true
   if (marks.codex === true) removed.codex = true
+  if (marks.vibe === true) removed.vibe = true
   if (marks.vscode === true) removed.vscode = true
   if (marks.cursor === true) removed.cursor = true
   if (marks.orca === true) removed.orca = true
@@ -264,6 +265,7 @@ const setupOf = (value: unknown): DialSetupRecord => {
     ...(typeof file.cursor === 'string' && VERSION.test(file.cursor) ? { cursor: file.cursor } : {}),
     ...(typeof file.orca === 'string' && VERSION.test(file.orca) ? { orca: file.orca } : {}),
     ...(typeof file.orcaHeld === 'string' && VERSION.test(file.orcaHeld) ? { orcaHeld: file.orcaHeld } : {}),
+    ...(file.vibeRemoved === true ? { vibeRemoved: true as const } : {}),
     homes: writtenOf(file),
     pluginHomes: homesOf(file.pluginHomes),
     ...(Object.keys(codexPlugin).length ? { codexPlugin } : {}),
@@ -280,4 +282,11 @@ export function writeSetup(dataDir: string, record: DialSetupRecord): string | u
   const versions = [record.plugin, record.vscode, record.cursor, record.orca, record.orcaHeld, ...Object.values(record.codexPlugin ?? {})]
   if (versions.some((version) => version !== undefined && !VERSION.test(version))) return 'EINVAL'
   return writeJson(join(dataDir, DIAL_SETUP_FILE), setupOf(record), MAX_SETUP_BYTES)
+}
+
+export function setVibeSetupRemoved(dataDir: string, removed: boolean): string | undefined {
+  const current = readSetup(dataDir)
+  if (current.unread) return 'EACCES'
+  const { unread: _unread, vibeRemoved: _old, ...rest } = current
+  return writeSetup(dataDir, removed ? { ...rest, vibeRemoved: true } : rest)
 }

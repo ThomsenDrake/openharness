@@ -185,6 +185,7 @@ const fields = {
   // Harness look in the same folder.
   OPENCLAW_STATE_DIR: (raw: string | undefined): string =>
     openclawDefaultStateDir({ OPENCLAW_STATE_DIR: raw, OPENCLAW_HOME: process.env.OPENCLAW_HOME }, accountHome()),
+  VIBE_HOME: (raw) => raw || join(accountHome(), '.vibe'),
   // Legacy Cursor fallback. cursor/home.ts resolves its distinct config (chats/hooks) and data
   // (projects/transcripts) roots using CURSOR_CONFIG_DIR, XDG_CONFIG_HOME and CURSOR_DATA_DIR.
   CURSOR_HOME: text(join(accountHome(), '.cursor')),
@@ -333,6 +334,7 @@ const fields = {
   COPILOT_PATH: maybe,
   // Path to the `openclaw` CLI (else `openclaw` is resolved from PATH).
   OPENCLAW_PATH: maybe,
+  VIBE_PATH: maybe,
   // Path to the Antigravity CLI. Two binaries answer to `agy` on a typical PATH — the CLI itself and
   // the Antigravity IDE launcher — so an override is worth having.
   AGY_PATH: maybe,

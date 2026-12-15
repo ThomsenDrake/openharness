@@ -56,6 +56,7 @@ import {
 } from '../lib/dialNotice.js'
 import type { ReminderCard } from '../lib/dialReminder.js'
 import { isQuotaStop, type QuotaStop } from '../cable/quotaStop.js'
+import { parseVibeHookEvent, type VibeHookEvent } from '../cable/hosts/vibeSource.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
  *  across them is what this many could send at its rate on one, so a sender that opens one per message is held to that
@@ -522,7 +523,8 @@ export const NOTICE_PER_SECOND = 1
  *  128-character session id and a 64-letter folder, is under 3 KiB. */
 export const NOTICE_MAX_BYTES = 4096
 
-const NOTICE_ENGINES: ReadonlySet<unknown> = new Set(['claude', 'codex'])
+const NOTICE_ENGINES: ReadonlySet<unknown> = new Set(['claude', 'codex', 'vibe'])
+const NUDGE_ENGINES: ReadonlySet<unknown> = new Set(['claude', 'codex'])
 
 type NoticeCaller = Pick<NoticeAsk, 'engine' | 'sessionId' | 'folder'>
 
@@ -554,7 +556,7 @@ function fullOf(full: unknown, text: string): Pick<NoticeAsk, 'full'> | typeof R
 }
 
 /** An agent that names itself: its engine and session id, and its folder when the command read one. */
-export interface NoticeWho { engine: 'claude' | 'codex'; sessionId: string; folder?: string }
+export interface NoticeWho { engine: 'claude' | 'codex' | 'vibe'; sessionId: string; folder?: string }
 
 /** The agent a message names, or REFUSED: a command typed by hand outside an agent's session sends no session id, so
  *  it names no agent's cards. */
@@ -640,7 +642,7 @@ export function nudgeHandler(nudge: (ask: NudgeAsk) => NudgeAnswer): ListenerHan
     maxBytes: NUDGE_MAX_BYTES,
     perSecond: NUDGE_PER_SECOND,
     handle: ({ engine, sessionId, ask, again }) => {
-      if (!NOTICE_ENGINES.has(engine)) return REFUSED
+      if (!NUDGE_ENGINES.has(engine)) return REFUSED
       if (typeof sessionId !== 'string' || !NOTICE_SESSION.test(sessionId)) return REFUSED
       if (typeof ask !== 'boolean' || (again !== undefined && typeof again !== 'boolean')) return REFUSED
       return nudge({ engine: engine as NudgeAsk['engine'], sessionId, ask, again })
@@ -663,10 +665,25 @@ export function quotaHandler(report: (who: { engine: 'claude' | 'codex'; session
     maxBytes: QUOTA_MAX_BYTES,
     perSecond: QUOTA_PER_SECOND,
     handle: ({ type: _type, engine, sessionId, ...stop }) => {
-      if (!NOTICE_ENGINES.has(engine)) return REFUSED
+      if (!NUDGE_ENGINES.has(engine)) return REFUSED
       if (typeof sessionId !== 'string' || !NOTICE_SESSION.test(sessionId)) return REFUSED
       if (!isQuotaStop(stop)) return REFUSED
       report({ engine: engine as 'claude' | 'codex', sessionId }, stop)
+    },
+  }
+}
+
+export const VIBE_EVENT_PER_SECOND = 10
+export const VIBE_EVENT_MAX_BYTES = 1024
+
+export function vibeEventHandler(report: (event: VibeHookEvent) => void): ListenerHandler {
+  return {
+    maxBytes: VIBE_EVENT_MAX_BYTES,
+    perSecond: VIBE_EVENT_PER_SECOND,
+    handle: (message) => {
+      const event = parseVibeHookEvent(message)
+      if (!event) return REFUSED
+      report(event)
     },
   }
 }

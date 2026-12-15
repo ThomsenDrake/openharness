@@ -61,7 +61,12 @@ export function composeNotice(question: string, suggest?: string, state?: Notice
 
 export interface NoticeWords {
   question: string; suggest?: string; state?: NoticeState; json: boolean; list: boolean; done?: string
+  engine?: NoticeEngine; sessionId?: string
 }
+
+export type NoticeEngine = 'claude' | 'codex' | 'vibe'
+
+const VALID_NOTICE_ENGINES: ReadonlySet<string> = new Set<NoticeEngine>(['claude', 'codex', 'vibe'])
 
 /** [words]: what follows `harness device notify`. `--suggest` takes the next word whatever it is, so an agent's slip
  *  (`--suggest --proceeding`) is still a ring; the last one decides. `--waiting` wins over `--proceeding`, the safer
@@ -76,12 +81,22 @@ export function parseNotice(words: readonly string[]): NoticeWords {
   let json = false
   let list = false
   let done: string | undefined
+  let engine: NoticeEngine | undefined
+  let sessionId: string | undefined
   for (let i = 0; i < words.length; i++) {
     const word = words[i]
     if (word === '--suggest') suggest = words[++i]
     // The next word whatever it is, as `--suggest`: an agent's slip (`--done --list`) is then read the same way by the
     // command and the dial skill eval.
     else if (word === '--done') done = words[++i] ?? ''
+    else if (word === '--engine') {
+      const value = words[++i]
+      if (value !== undefined && VALID_NOTICE_ENGINES.has(value)) engine = value as NoticeEngine
+    }
+    else if (word === '--session-id') {
+      const value = words[++i]
+      if (value !== undefined && NOTICE_SESSION.test(value)) sessionId = value
+    }
     else if (word === '--list') list = true
     else if (word === '--waiting') state = 'waiting'
     else if (word === '--proceeding') state ??= 'proceeding'
@@ -90,7 +105,7 @@ export function parseNotice(words: readonly string[]): NoticeWords {
   }
   const text = question.join(' ')
   const none = list || done !== undefined || text === '--help' || text === '-h'
-  return { question: none ? '' : text, suggest, state, json, list, done }
+  return { question: none ? '' : text, suggest, state, json, list, done, ...(engine !== undefined && { engine }), ...(sessionId !== undefined && { sessionId }) }
 }
 
 /** A card's id, as `--done` names it. */
@@ -137,7 +152,7 @@ export function noticeFolder(name: string): string {
   return clean(name).slice(0, NOTICE_FOLDER_MAX).join('').trimEnd()
 }
 
-export interface NoticeAsk { text: string; full?: string; engine?: 'claude' | 'codex'; sessionId?: string; folder?: string }
+export interface NoticeAsk { text: string; full?: string; engine?: NoticeEngine; sessionId?: string; folder?: string }
 
 const RESULTS = ['shown', 'no dial', 'limited', 'not needed'] as const
 export type NoticeResult = typeof RESULTS[number]

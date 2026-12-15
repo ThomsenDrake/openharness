@@ -107,9 +107,17 @@ describe('the core\'s side', () => {
     } finally { vi.doUnmock('../lib/sessionSearch/externals/opencode.js') }
   })
 
-  it('names the fourteen engines besides Claude Code, Codex and the terminal', () => {
+  it('names the fifteen engines besides Claude Code, Codex and the terminal', () => {
     expect(ENGINES.filter(isOtherEngine)).toEqual(ENGINES.filter((engine) => !['claude', 'codex', 'terminal'].includes(engine)))
-    expect(OTHER_ENGINES).toHaveLength(14)
+    expect(OTHER_ENGINES).toHaveLength(15)
+  })
+
+  it('inProcess loads vibe only through inProcess', async () => {
+    const { inProcess } = await fresh('counted')
+    const vibe = await inProcess.loadEngine('vibe')
+    expect(vibe).toHaveProperty('VibeNormalizer')
+    expect(vibe).toHaveProperty('createRuntimeProfileReader')
+    expect(inProcess.engineNow('vibe', 'a line came')).toBe(vibe)
   })
 
   it('inProcess loads openclaw only through inProcess', async () => {

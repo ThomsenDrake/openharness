@@ -235,6 +235,16 @@ const _engines = <String, EngineIdentity>{
     homepage: 'https://antigravity.google',
     blurb: "Google's Antigravity agent in the terminal.",
   ),
+  'vibe': EngineIdentity(
+    id: 'vibe',
+    label: 'Mistral Vibe',
+    category: 'Code',
+    tagline: 'Minimal CLI coding agent by Mistral AI',
+    creator: 'Mistral AI',
+    color: Color(0xffff8205),
+    homepage: 'https://github.com/mistralai/mistral-vibe',
+    blurb: "Mistral AI's agentic coding tool for the terminal and desktop.",
+  ),
 };
 
 /// The domain-specific harnesses this build has a picture of, keyed by their

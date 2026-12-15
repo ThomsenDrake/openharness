@@ -31,5 +31,5 @@ export type InlineRuntimeReader = InlineRuntimeReaderBase & (
   | { engine: 'commandcode'; target(sessionId: string, profileId: string): CommandcodeModelTarget | null }
   | { engine: 'opencode'; catalog(cwd?: string | null): Promise<OpencodeModelTarget[]> }
   | { engine: 'kilo'; catalog(): Promise<KiloModelTarget[]> }
-  | { engine: 'pi' | 'grok' | 'agy' | 'amp' | 'muse' | 'copilot' | 'omp' | 'openclaw' }
+  | { engine: 'pi' | 'grok' | 'agy' | 'amp' | 'muse' | 'copilot' | 'omp' | 'openclaw' | 'vibe' }
 )

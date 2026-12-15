@@ -1014,29 +1014,44 @@ bool pro_app_asleep(void) { return atomic_load(&s_asleep); }
 
 void pro_app_bump_activity(void) { atomic_store(&s_last_activity, ms()); }
 
-// Awake and asleep since boot, and the wakes by kind (#5478): the totals of the spans before the one under way.
-static _Atomic uint32_t s_awake_ms, s_asleep_ms, s_wakes[PRO_WAKE_KINDS];
-static _Atomic uint32_t s_span_since_ms;
+// Awake and asleep since boot, and the wakes by kind (#5478): the totals of the spans before the one under way, in
+// 64-bit ms from the 64-bit clock, so a Pro asleep for months still adds up. All under the lock, the flag's flip with
+// its span: a wake from the touch task cannot land between a sleep's flip and its accounting.
+static uint64_t s_awake_ms, s_asleep_ms;
+static int64_t s_span_since_ms;
+static uint32_t s_wakes[PRO_WAKE_KINDS];
 
-// The span under way ends at `now`, into its total.
-static void span_end(bool was_asleep, uint32_t now)
+static int64_t clock_ms(void) { return esp_timer_get_time() / 1000; }
+
+// The span under way ends now, into its total. Under the lock.
+static void span_end(bool was_asleep)
 {
-    atomic_fetch_add(was_asleep ? &s_asleep_ms : &s_awake_ms, now - atomic_exchange(&s_span_since_ms, now));
+    const int64_t now = clock_ms();
+    *(was_asleep ? &s_asleep_ms : &s_awake_ms) += (uint64_t)(now - s_span_since_ms);
+    s_span_since_ms = now;
 }
 
 void pro_app_sleep(void)
 {
     if (atomic_load(&s_updating)) return;   // the glass stays lit while an image is written (owner, 2026-10-11)
-    if (atomic_exchange(&s_asleep, true)) return;
-    span_end(false, ms());
+    pro_app_lock();
+    const bool was = atomic_exchange(&s_asleep, true);
+    if (!was) span_end(false);
+    pro_app_unlock();
+    if (was) return;
     if (s_renderer) xTaskNotifyGive(s_renderer);
 }
 
 void pro_app_wake(pro_wake_t why)
 {
-    if (!atomic_exchange(&s_asleep, false)) return;
-    span_end(true, ms());
-    if (why < PRO_WAKE_KINDS) atomic_fetch_add(&s_wakes[why], 1);
+    pro_app_lock();
+    const bool was = atomic_exchange(&s_asleep, false);
+    if (was) {
+        span_end(true);
+        if (why < PRO_WAKE_KINDS) s_wakes[why]++;
+    }
+    pro_app_unlock();
+    if (!was) return;
     pro_app_bump_activity();
     atomic_store(&s_force_frame, true);
     if (s_renderer) xTaskNotifyGive(s_renderer);
@@ -1044,20 +1059,24 @@ void pro_app_wake(pro_wake_t why)
 
 void pro_app_field_measures(field_measures_t *out)
 {
-    const uint32_t now = ms();
+    pro_app_lock();
     const bool asleep = pro_app_asleep();
-    const uint32_t span = now - atomic_load(&s_span_since_ms);   // the span under way, counted without ending it
+    const uint64_t span = (uint64_t)(clock_ms() - s_span_since_ms);   // the span under way, counted without ending it
+    const uint64_t awake_ms = s_awake_ms + (asleep ? 0 : span), asleep_ms = s_asleep_ms + (asleep ? span : 0);
+    uint32_t wakes[PRO_WAKE_KINDS];
+    memcpy(wakes, s_wakes, sizeof wakes);
+    pro_app_unlock();
     *out = (field_measures_t){
         .lock_wait_max_us = meter_take(&s_lock_wait),
         .lock_hold_max_us = meter_take(&s_lock_hold),
         .scene_max_us = meter_take(&s_scene_build),
         .send_max_us = cable_link_send_max_take(),
-        .awake_s = (atomic_load(&s_awake_ms) + (asleep ? 0 : span)) / 1000,
-        .asleep_s = (atomic_load(&s_asleep_ms) + (asleep ? span : 0)) / 1000,
-        .wakes_touch = atomic_load(&s_wakes[PRO_WAKE_TOUCH]),
-        .wakes_button = atomic_load(&s_wakes[PRO_WAKE_BUTTON]),
-        .wakes_alert = atomic_load(&s_wakes[PRO_WAKE_ALERT]),
-        .wakes_update = atomic_load(&s_wakes[PRO_WAKE_UPDATE]),
+        .awake_s = awake_ms / 1000 > UINT32_MAX ? UINT32_MAX : (uint32_t)(awake_ms / 1000),
+        .asleep_s = asleep_ms / 1000 > UINT32_MAX ? UINT32_MAX : (uint32_t)(asleep_ms / 1000),
+        .wakes_touch = wakes[PRO_WAKE_TOUCH],
+        .wakes_button = wakes[PRO_WAKE_BUTTON],
+        .wakes_alert = wakes[PRO_WAKE_ALERT],
+        .wakes_update = wakes[PRO_WAKE_UPDATE],
     };
 }
 
@@ -1436,10 +1455,9 @@ void pro_app_test_reset(void)
     s_lib_asked_ms = 0;
     s_lib_pending = false;
     atomic_store(&s_asleep, false);
-    atomic_store(&s_awake_ms, 0);
-    atomic_store(&s_asleep_ms, 0);
-    atomic_store(&s_span_since_ms, ms());
-    for (int i = 0; i < PRO_WAKE_KINDS; i++) atomic_store(&s_wakes[i], 0);
+    s_awake_ms = s_asleep_ms = 0;
+    s_span_since_ms = clock_ms();
+    memset(s_wakes, 0, sizeof s_wakes);
     meter_take(&s_lock_wait);
     meter_take(&s_lock_hold);
     meter_take(&s_scene_build);

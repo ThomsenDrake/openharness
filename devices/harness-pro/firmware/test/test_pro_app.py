@@ -3517,6 +3517,11 @@ static void field_measures(void) {
     pro_app_wake(PRO_WAKE_TOUCH);   // already awake: no wake to count
     pro_app_field_measures(&m);
     CHECK(m.wakes_touch == 0);
+    // The side button's own path counts its wake as the button's; the measures read under the lock and leave it free.
+    pro_app_sleep();
+    pro_app_button_press();
+    pro_app_field_measures(&m);
+    CHECK(!pro_app_asleep() && m.wakes_button == 2 && LOCK_DEPTH == 0);
 }
 
 int main(int argc, char **argv) {

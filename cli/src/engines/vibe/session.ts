@@ -240,7 +240,9 @@ export async function readVibeUnifiedSession(sessionDir: string, sessionId: stri
 }
 
 export function isVibeSubagentSummary(summary: Pick<VibeUnifiedSummary, 'identityKind' | 'parentSessionId'>): boolean {
-  return summary.identityKind === 'subagent' || summary.parentSessionId !== null
+  if (summary.identityKind === 'subagent') return true
+  if (summary.identityKind === 'fork') return false
+  return summary.parentSessionId !== null
 }
 
 export async function readVibeLegacyMeta(sessionDir: string): Promise<VibeLegacyMeta | undefined> {

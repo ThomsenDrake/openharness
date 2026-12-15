@@ -198,7 +198,7 @@ _hn_agent() {
     local _hn_engine="$1" _hn_route _hn_grid _hn_model _hn_arg
     shift
     case "$_hn_engine" in
-        codex|claude|cursor|opencode|pi|hermes|commandcode|devin|muse|amp|kilo|grok|agy|copilot|openclaw) ;;
+        codex|claude|cursor|opencode|pi|hermes|commandcode|devin|muse|amp|kilo|grok|agy|copilot|openclaw|vibe) ;;
         cursor-agent) _hn_engine=cursor ;;
         cmd) _hn_engine=commandcode ;;
         *) printf '%s\n' 'Use hn run with a supported agent, such as codex, claude, or pi.' >&2; return 2 ;;
@@ -274,6 +274,7 @@ if [ -n "${ZSH_VERSION-}" ]; then
     (( $+aliases[agy] || $+functions[agy] )) || function agy { _hn_agent agy "$@"; }
     (( $+aliases[copilot] || $+functions[copilot] )) || function copilot { _hn_agent copilot "$@"; }
     (( $+aliases[openclaw] || $+functions[openclaw] )) || function openclaw { _hn_agent openclaw "$@"; }
+    (( $+aliases[vibe] || $+functions[vibe] )) || function vibe { _hn_agent vibe "$@"; }
 elif [ -n "${BASH_VERSION-}" ]; then
     alias codex >/dev/null 2>&1 || declare -F codex >/dev/null || function codex { _hn_agent codex "$@"; }
     alias claude >/dev/null 2>&1 || declare -F claude >/dev/null || function claude { _hn_agent claude "$@"; }
@@ -291,6 +292,7 @@ elif [ -n "${BASH_VERSION-}" ]; then
     alias agy >/dev/null 2>&1 || declare -F agy >/dev/null || function agy { _hn_agent agy "$@"; }
     alias copilot >/dev/null 2>&1 || declare -F copilot >/dev/null || function copilot { _hn_agent copilot "$@"; }
     alias openclaw >/dev/null 2>&1 || declare -F openclaw >/dev/null || function openclaw { _hn_agent openclaw "$@"; }
+    alias vibe >/dev/null 2>&1 || declare -F vibe >/dev/null || function vibe { _hn_agent vibe "$@"; }
 fi
 function hn {
     case "${1-}" in
@@ -424,7 +426,7 @@ _hn_auto_context() {
     [ "${HN_AUTOCOMPLETE-1}" != 0 ] || return 1
     case "$1" in *' @'|*' :'|*' %'|*' @'*':') ;; *) return 1;; esac
     local _hn_command=${1%% *} _hn_definition
-    case "$_hn_command" in codex|claude|cursor-agent|opencode|pi|hermes|cmd|devin|muse|amp|kilo|grok|agy|copilot|openclaw) ;; *) return 1;; esac
+    case "$_hn_command" in codex|claude|cursor-agent|opencode|pi|hermes|cmd|devin|muse|amp|kilo|grok|agy|copilot|openclaw|vibe) ;; *) return 1;; esac
     # Customized commands retain their normal completion behavior.
     if [ -n "${ZSH_VERSION-}" ]; then
         (( $+aliases[$_hn_command] )) && return 1

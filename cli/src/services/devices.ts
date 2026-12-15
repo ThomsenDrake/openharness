@@ -87,6 +87,7 @@ import type { HostAgent, HostAgentState, PaneTell } from '../cable/hosts/types.j
 import { watchSocket } from '../cable/hosts/unixSocket.js'
 import { clientPid, createVscodeAdapter, createVscodeClientAdapter, termPid } from '../cable/hosts/vscode.js'
 import { createVibeAppAdapter, createVibeCliActions } from '../cable/hosts/vibeApp.js'
+import { vibeCloudOption, type VibeCloudStore } from '../cable/hosts/vibeCloudStore.js'
 import { VibeSource } from '../cable/hosts/vibeSource.js'
 import { readForeground, readProcessParents, vscodeStreams, type VscodeTerminal, type VscodeTerminalsDeps } from '../cable/hosts/vscodeTerminals.js'
 import { createWeztermAdapter, createWeztermTabAdapter } from '../cable/hosts/wezterm.js'
@@ -105,6 +106,7 @@ import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { ReplySends } from '../cable/replySends.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
 import { PetStore } from '../cable/pets/store.js'
+import { builtInVibePet } from '../cable/pets/vibePet.js'
 import { DialLog } from '../cable/dialLog.js'
 import { DialVerdicts, greetedAsDial } from '../cable/dialPortVerdicts.js'
 import { createDialSetup } from '../cable/dialSetup.js'
@@ -215,6 +217,7 @@ export interface DevicesDeps {
   codexAppThreads?: CodexAppSourceDeps['threads']
   vibeHome?: string
   vibeProcesses?: () => Promise<readonly ProcessName[]>
+  vibeCloudStore?: Pick<VibeCloudStore, 'there' | 'read'>
   /** For this service's tests: the watch on the Claude app's store and the ChatGPT app's Codex home; `watchNearest`
    *  (cable/hosts/folderWatch.ts) by default. */
   watchStore?: (folders: readonly string[], changed: (file?: string) => void) => () => void
@@ -592,7 +595,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // implementation of any of those is a second set of bugs.
   let revision = 0
   // Built before the cable starts: a dial's first hello may read the mapping.
-  const pets = new PetStore(deps.petsDir ?? join(env.HARNESS_DEVICES_DIR, 'pets'))
+  const pets = new PetStore(deps.petsDir ?? join(env.HARNESS_DEVICES_DIR, 'pets'), { vibe: builtInVibePet() })
   // The assistant's latest paragraph per agent, as the processing cards carry it; gone when the turn ends.
   const latestUpdate = new Map<string, string>()
   // ── the agents outside a pane ──────────────────────────────────────────────────────────────────────
@@ -1378,14 +1381,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       bundleId,
     }),
     ...nesting(),
+    ptyOwner: (pid, rows) => readPtyOwner(pid, rows, readTtyName),
     tty: ttyOf,
+    rexPanes: () => rexReads.layout(),
     herdrTerminal: hookIds ? (pid) => hcSource?.terminalOf(pid) : undefined,
-    focusDesktop: (sessionId, agentId) => {
+    vscodeTerminal: (pid) => vscode.terminalOf(pid) !== undefined,
+    cloud: vibeCloudOption(apps.platform, process.env, accountHome(), deps.vibeCloudStore),
+    focusDesktop: (paneId, agentId) => {
       noteMove()
-      return opener.open(agentId, { bundle: APP_BUNDLES.vibe, pane: vibePane(sessionId) })
+      return opener.open(agentId, { bundle: APP_BUNDLES.vibe, pane: vibePane(paneId) })
     },
-    canShowDesktop: (sessionId) => vibeApp.canShow(vibePane(sessionId)),
-    showDesktop: (sessionId, agentId) => vibeApp.show(vibePane(sessionId), agentId),
+    canShowDesktop: (paneId) => vibeApp.canShow(vibePane(paneId)),
+    showDesktop: (paneId, agentId) => vibeApp.show(vibePane(paneId), agentId),
     ...vibeCli,
     isFocused: (agentId) => cableHost.shownAgentId() === agentId,
     now: Date.now,
@@ -1437,7 +1444,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const waitingOn = ({ agent, source }: HostEntry): string | undefined =>
     source === observed ? observed.waitingOn(agent.id) : source === vibeSource ? vibeSource.waitingOn(agent.id) : undefined
   const promptsAsked = ({ agent, source }: HostEntry): number =>
-    source === observed ? observed.promptsAsked(agent.id) : source === vibeSource ? vibeSource.promptsAsked(agent.id) : 0
+    source === observed ? observed.promptsAsked(agent.id) : vibeSource!.promptsAsked(agent.id)
   const waiting = (entry: HostEntry): string | null => {
     if (entry.agent.state !== 'needs-you') return null
     const host = hostDisplayName(entry.agent.host)
@@ -1475,7 +1482,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const targets = adapters.flatMap((adapter): ScrollTarget[] => {
       // Rex's also the block its layout placed the agent at by its process (an agent the scan found, with no hook since):
       // that block runs it, which a page key checks again (rex.ts pageKeys). A held block's id is refused by canScroll.
-      const id = adapter.scroll && (observed?.paneOf(agentId, adapter.id) ?? (adapter.id === rex.id ? observed?.shownAt(agentId, rex.id) : undefined))
+      const id = adapter.scroll && (observed?.paneOf(agentId, adapter.id) ?? vibeSource?.paneOf(agentId, adapter.id) ?? (adapter.id === rex.id ? observed?.shownAt(agentId, rex.id) : undefined))
       return id ? [{ adapter, pane: { adapter: adapter.id, id } }] : []
     })
     const address = hcSource?.paneOf(agentId)
@@ -3196,9 +3203,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // Each change tells VS Code's and Cursor's windows which agents run in one of their terminals, by their panes, and the
   // multiplexer clients they hold: only theirs may cost a read of the process table. An agent has at most one of each,
   // so the list stays within twice the source's bound. A part of its own, so a throw there is never the dial's.
-  if (observed) observed.onChange(() => part.call('vscode', () => vscode.agents(observed.list().flatMap(({ id }) =>
-    (['vscode', 'cursor'] as const).flatMap((editor) => [termPid(observed.paneOf(id, editor) ?? ''),
-      clientPid(observed.paneOf(id, `${editor}-tab`) ?? '')].filter((pid) => pid !== undefined))))))
+  if (observed) {
+    const syncVscode = () => vscode.agents([
+      ...observed.list().flatMap(({ id }) =>
+        (['vscode', 'cursor'] as const).flatMap((editor) => [termPid(observed.paneOf(id, editor) ?? ''),
+          clientPid(observed.paneOf(id, `${editor}-tab`) ?? '')].filter((pid) => pid !== undefined))),
+      ...vibeSource!.cliPids(),
+    ])
+    observed.onChange(() => part.call('vscode', syncVscode))
+    vibeSource!.onChange(() => part.call('vscode', syncVscode))
+  }
 
   /**
    * The open scan's copy of a session cmux lists, placed at that row's cmux pane

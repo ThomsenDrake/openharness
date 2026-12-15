@@ -310,6 +310,34 @@ describe('--list and --done', () => {
         sessionId,
         folder: 'vibe-repo',
       })
+      // Subdirectory under the session root still resolves, and an idle sibling in the same repo yields to the running session.
+      const idleSiblingId = 'b3eaf16a-e751-3066-ea4b-e37c803e55fb'
+      const idleSiblingDir = join(vibeHome, 'logs', 'session', 'unified', idleSiblingId)
+      mkdirSync(idleSiblingDir, { recursive: true })
+      writeFileSync(join(activeDir, `${idleSiblingId}.lock.json`), JSON.stringify({
+        lease_version: 1,
+        process_id: process.pid,
+        session_id: idleSiblingId,
+      }))
+      writeFileSync(join(idleSiblingDir, 'listing-summary.json'), JSON.stringify({
+        summary_version: 1,
+        entry: {
+          session_id: idleSiblingId,
+          session: { id: idleSiblingId, title: 'Idle sibling', status: { type: 'idle' }, updatedAt: 1700000000000 },
+          metadata: { cwd: '/Users/dev/vibe-repo', parent_session_id: sessionId },
+          identity: { kind: 'fork', parent_session_id: sessionId },
+        },
+      }))
+      expect(noticeCaller({ VIBE_SESSION: '1', VIBE_HOME: vibeHome }, '/Users/dev/vibe-repo')).toEqual({
+        engine: 'vibe',
+        sessionId,
+        folder: 'vibe-repo',
+      })
+      expect(noticeCaller({ VIBE_SESSION: '1', VIBE_HOME: vibeHome }, '/Users/dev/vibe-repo/cli')).toEqual({
+        engine: 'vibe',
+        sessionId,
+        folder: 'cli',
+      })
       expect(noticeCaller({ VIBE_SESSION: '1', VIBE_HOME: join(vibeHome, 'missing') }, '/Users/dev/vibe-repo')).toEqual({
         engine: 'vibe',
         folder: 'vibe-repo',

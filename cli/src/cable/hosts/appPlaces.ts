@@ -71,3 +71,20 @@ export function vibeWatchRoots(vibeHome: string, home: string, platform: NodeJS.
     unified: chained(path, home, vibeHome, ['logs', 'session', 'unified']),
   }
 }
+
+/** Where Mistral Vibe Desktop keeps its user data (`code-cloud-cache.sqlite`), and the watch chain while missing. */
+export function vibeDesktopRoots(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: string): ClaudeStoreRoot[] {
+  if (platform === 'darwin') {
+    return [chained(posix, home, posix.join(home, 'Library', 'Application Support'), ['le-chat-desktop'])]
+  }
+  if (platform === 'win32') {
+    const roaming = env.APPDATA && win32.isAbsolute(env.APPDATA) ? env.APPDATA : win32.join(home, 'AppData', 'Roaming')
+    return [chained(win32, home, roaming, ['le-chat-desktop'])]
+  }
+  if (platform === 'linux') {
+    const xdg = env.XDG_CONFIG_HOME
+    const config = xdg && posix.isAbsolute(xdg) ? xdg : posix.join(home, '.config')
+    return [chained(posix, home, config, ['le-chat-desktop'])]
+  }
+  return []
+}

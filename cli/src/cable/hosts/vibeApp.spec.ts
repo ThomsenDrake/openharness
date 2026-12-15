@@ -43,22 +43,48 @@ describe('createVibeAppAdapter', () => {
     expect(logs).toContain('[device] open · vibe · fallback')
     expect(adapter.canShow({ adapter: 'vibe', id })).toBe(true)
     expect(await adapter.show({ adapter: 'vibe', id }, 'obs:vibe:1')).toBe('ok')
+
+    // Cloud Vibe Desktop deep links (project session, managed agent session, external session fallback).
+    runs.length = 0
+    const cloudId = 'cloud:proj-1/01a27a0e-f724-753e-bcc9-f6c41c10b6ce'
+    expect(adapter.paneOf({ app: 'vibe', host: 'vibe', hints: {}, engine: 'vibe', sessionId: cloudId })).toEqual({ adapter: 'vibe', id: cloudId })
+    expect(await adapter.focus({ adapter: 'vibe', id: cloudId })).toBe(true)
+    expect(runs).toEqual([['/usr/bin/open', ['-b', 'ai.mistral.lechat.desktop', 'lechat://app/code/proj-1/01a27a0e-f724-753e-bcc9-f6c41c10b6ce']]])
+
+    runs.length = 0
+    const agentCloudId = 'cloud:agent:vibe-bot/proj-1/01a27a0e-f724-753e-bcc9-f6c41c10b6ce'
+    expect(await adapter.focus({ adapter: 'vibe', id: agentCloudId })).toBe(true)
+    expect(runs).toEqual([['/usr/bin/open', ['-b', 'ai.mistral.lechat.desktop', 'lechat://app/managed-agents/vibe-bot/proj-1/01a27a0e-f724-753e-bcc9-f6c41c10b6ce']]])
+
+    runs.length = 0
+    const extCloudId = 'cloud:ext:01a27a0e-f3eb-7122-95fd-7493392731b5'
+    expect(await adapter.focus({ adapter: 'vibe', id: extCloudId })).toBe(true)
+    expect(runs).toEqual([['/usr/bin/open', ['-b', 'ai.mistral.lechat.desktop', 'lechat://app/code/sessions/01a27a0e-f3eb-7122-95fd-7493392731b5']]])
+
+    expect(adapter.paneOf({ app: 'vibe', host: 'vibe', hints: {}, engine: 'vibe', sessionId: 'cloud:../bad/id' })).toBeUndefined()
   })
 })
 
 describe('createVibeCliActions', () => {
-  it('focuses and shows terminal tabs and multiplexer panes', async () => {
+  it('focuses, shows, types through capable adapters, and resolves panes from hook hints', async () => {
     const open = vi.fn(async () => true)
     const selectTab = vi.fn(() => true)
     const noteMove = vi.fn()
+    const type = vi.fn(async () => true as const)
     const paneAdapter = {
-      id: 'tmux',
+      id: 'rex',
       tap: 'before' as const,
-      paneOf: () => undefined,
+      pins: true as const,
+      paneOf: (place: { hints: Readonly<Record<string, string>>; pid?: number }) =>
+        place.hints.REX_SESSION && place.hints.REX_BLOCK && place.pid
+          ? { adapter: 'rex', id: `${place.hints.REX_SESSION}/${place.hints.REX_BLOCK}/${place.pid}` }
+          : undefined,
       canFocus: () => true,
       focus: vi.fn(async () => true),
       canShow: () => true,
       show: vi.fn(async () => 'ok' as const),
+      canType: () => true,
+      type,
     }
     const actions = createVibeCliActions({
       open,
@@ -70,17 +96,26 @@ describe('createVibeCliActions', () => {
 
     const tabTarget = { pid: 100, app: 'ghostty', host: 'ghostty', tab: { app: 'ghostty' as const, tty: 'ttys001' } }
     expect(actions.canShowCli(tabTarget)).toBe(true)
+    expect(actions.canTypeCli(tabTarget)).toBe(false)
     expect(await actions.focusCli(tabTarget, 'obs:vibe:1')).toBe(true)
     expect(selectTab).toHaveBeenCalledWith(tabTarget.tab, true)
     expect(await actions.showCli(tabTarget, 'obs:vibe:1')).toBe('ok')
     expect(selectTab).toHaveBeenCalledWith(tabTarget.tab, false)
 
-    const muxTarget = { pid: 101, app: 'ghostty', host: 'tmux', pane: { adapter: 'tmux', id: '%1' } }
-    expect(actions.canShowCli(muxTarget)).toBe(true)
-    expect(await actions.focusCli(muxTarget, 'obs:vibe:2')).toBe(true)
-    expect(open).toHaveBeenCalledWith('obs:vibe:2', { bundle: APP_BUNDLES.ghostty, pane: muxTarget.pane })
-    expect(await actions.showCli(muxTarget, 'obs:vibe:2')).toBe('ok')
-    expect(paneAdapter.show).toHaveBeenCalledWith(muxTarget.pane, 'obs:vibe:2')
+    const rexTarget = { pid: 101, app: 'rex', host: 'rex', pane: { adapter: 'rex', id: 'session:a/block:b/101' } }
+    expect(actions.canShowCli(rexTarget)).toBe(true)
+    expect(actions.canTypeCli(rexTarget)).toBe(true)
+    expect(actions.pinsCli(rexTarget)).toBe(true)
+    expect(await actions.typeCli(rexTarget, 'run tests', () => true, 'sess-1')).toBe(true)
+    expect(type).toHaveBeenCalledWith(rexTarget.pane, 'run tests', 'vibe', expect.any(Function), 'sess-1')
+    expect(await actions.focusCli(rexTarget, 'obs:vibe:2')).toBe(true)
+    expect(open).toHaveBeenCalledWith('obs:vibe:2', { bundle: APP_BUNDLES.rex, pane: rexTarget.pane })
+    expect(await actions.showCli(rexTarget, 'obs:vibe:2')).toBe('ok')
+    expect(paneAdapter.show).toHaveBeenCalledWith(rexTarget.pane, 'obs:vibe:2')
+    expect(actions.paneFromHints({ REX_SESSION: 'session:a', REX_BLOCK: 'block:b' }, 101, 'rex', 'rex')).toEqual({
+      adapter: 'rex',
+      id: 'session:a/block:b/101',
+    })
     expect(noteMove).toHaveBeenCalled()
   })
 })

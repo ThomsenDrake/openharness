@@ -3166,16 +3166,28 @@ describe('vibeEvent', () => {
     expect(handler.handle({
       type: 'vibeEvent',
       sessionId: 'b3eaf16a-e751-3066-ea4b-e37c803e55fa',
+      event: 'session_start',
+      hints: { REX_SESSION: 'session:1', REX_BLOCK: 'block:2' },
+    }, gone)).toBeUndefined()
+    expect(handler.handle({
+      type: 'vibeEvent',
+      sessionId: 'b3eaf16a-e751-3066-ea4b-e37c803e55fa',
       event: 'turn_completed',
     }, gone)).toBeUndefined()
     expect(handler.handle({ type: 'vibeEvent', sessionId: '../bad', event: 'question_asked' }, gone)).toBe(REFUSED)
     expect(handler.handle({ type: 'vibeEvent', sessionId: 'sess-1', event: 'unknown' }, gone)).toBe(REFUSED)
+    expect(handler.handle({ type: 'vibeEvent', sessionId: 'sess-1', event: 'session_start', hints: { OPENAI_API_KEY: 'sk-1' } }, gone)).toBe(REFUSED)
     expect(seen).toEqual([
       {
         sessionId: 'b3eaf16a-e751-3066-ea4b-e37c803e55fa',
         event: 'approval_requested',
         tool: 'file_system.bash',
         summary: 'Run tests',
+      },
+      {
+        sessionId: 'b3eaf16a-e751-3066-ea4b-e37c803e55fa',
+        event: 'session_start',
+        hints: { REX_SESSION: 'session:1', REX_BLOCK: 'block:2' },
       },
       {
         sessionId: 'b3eaf16a-e751-3066-ea4b-e37c803e55fa',

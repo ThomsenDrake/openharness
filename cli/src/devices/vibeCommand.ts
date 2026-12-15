@@ -1,3 +1,4 @@
+import { VIBE_HINT_KEYS } from '../cable/hosts/vibeSource.js'
 import { askedLine, cwdField, hookInput, MAX_TOOL_CHARS } from '../deviceClaude/asked.js'
 import { DIAL_START_LINE, ownSkillIn } from '../deviceClaude/start.js'
 import { NOTICE_SESSION } from '../lib/dialNotice.js'
@@ -8,6 +9,18 @@ import { tellDevices } from './listenerClient.js'
 import { mergeVibeHooks, removeVibeHooks, vibeHooksInstalled } from './vibeHooks.js'
 
 const SAVE_FAILED = 'Could not save the dial setting.'
+const HINT_CONTROL = /[\u0000-\u001f\u007f]/
+
+export function readOwnVibeHints(env: NodeJS.ProcessEnv = process.env): Record<string, string> | undefined {
+  const hints: Record<string, string> = {}
+  for (const key of VIBE_HINT_KEYS) {
+    const value = env[key]
+    if (typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= 256 && !HINT_CONTROL.test(value)) {
+      hints[key] = value
+    }
+  }
+  return Object.keys(hints).length > 0 ? hints : undefined
+}
 
 export function vibeStartOutput(): string {
   return JSON.stringify({
@@ -30,6 +43,8 @@ export interface VibeStartDeps {
   dataDir: string
   acts(): boolean
   out(line: string): void
+  tell?: (dataDir: string, message: { type: string } & Record<string, unknown>) => Promise<boolean>
+  env?: NodeJS.ProcessEnv
 }
 
 export async function runVibeStart(deps: VibeStartDeps): Promise<0> {
@@ -40,6 +55,18 @@ export async function runVibeStart(deps: VibeStartDeps): Promise<0> {
     const cwd = input.cwd
     if (typeof cwd === 'string' && !within(deps.dataDir, cwd) && deps.acts()) {
       deps.out(vibeStartOutput())
+    }
+    const sessionId = input.session_id
+    if (typeof sessionId === 'string' && NOTICE_SESSION.test(sessionId) && !vibeDisabled(deps.dataDir)) {
+      const hints = readOwnVibeHints(deps.env)
+      const tell = deps.tell ?? tellDevices
+      await tell(deps.dataDir, {
+        type: 'vibeEvent',
+        sessionId,
+        event: 'session_start',
+        ...cwdField(input.cwd),
+        ...(hints !== undefined && { hints }),
+      }).catch(() => false)
     }
   } catch {
     return 0
@@ -52,9 +79,13 @@ export interface VibeNotifyHookDeps {
   dataDir: string
   acts(): boolean
   tell?: (dataDir: string, message: { type: string } & Record<string, unknown>) => Promise<boolean>
+  env?: NodeJS.ProcessEnv
 }
 
-function vibeNotificationMessage(input: Record<string, unknown>): ({ type: 'vibeEvent' } & Record<string, unknown>) | null {
+function vibeNotificationMessage(
+  input: Record<string, unknown>,
+  hints?: Record<string, string>,
+): ({ type: 'vibeEvent' } & Record<string, unknown>) | null {
   if (input.parent_session_id !== undefined && input.parent_session_id !== null) return null
   const sessionId = input.session_id
   if (typeof sessionId !== 'string' || !NOTICE_SESSION.test(sessionId)) return null
@@ -62,20 +93,21 @@ function vibeNotificationMessage(input: Record<string, unknown>): ({ type: 'vibe
   const cwd = cwdField(input.cwd)
   const rawMessage = typeof input.message === 'string' ? input.message : ''
   const rawTool = typeof input.tool_name === 'string' && input.tool_name ? input.tool_name.slice(0, MAX_TOOL_CHARS) : undefined
+  const withHints = hints !== undefined ? { hints } : {}
   if (kind === 'approval_requested') {
     const summary = askedLine(rawMessage, rawTool ?? 'Approval needed')
-    return { type: 'vibeEvent', sessionId, event: 'approval_requested', ...(rawTool && { tool: rawTool }), summary, ...cwd }
+    return { type: 'vibeEvent', sessionId, event: 'approval_requested', ...(rawTool && { tool: rawTool }), summary, ...cwd, ...withHints }
   }
   if (kind === 'question_asked') {
     const summary = askedLine(rawMessage, 'A question')
-    return { type: 'vibeEvent', sessionId, event: 'question_asked', summary, ...cwd }
+    return { type: 'vibeEvent', sessionId, event: 'question_asked', summary, ...cwd, ...withHints }
   }
   if (kind === 'turn_completed') {
-    return { type: 'vibeEvent', sessionId, event: 'turn_completed', ...cwd }
+    return { type: 'vibeEvent', sessionId, event: 'turn_completed', ...cwd, ...withHints }
   }
   if (kind === 'turn_failed') {
     const summary = rawMessage ? askedLine(rawMessage, 'Turn failed') : undefined
-    return { type: 'vibeEvent', sessionId, event: 'turn_failed', ...(summary && { summary }), ...cwd }
+    return { type: 'vibeEvent', sessionId, event: 'turn_failed', ...(summary && { summary }), ...cwd, ...withHints }
   }
   return null
 }
@@ -84,7 +116,7 @@ export async function runVibeNotifyHook(deps: VibeNotifyHookDeps): Promise<0> {
   try {
     const input = await hookInput(deps.stdin)
     if (!input || !deps.acts()) return 0
-    const message = vibeNotificationMessage(input)
+    const message = vibeNotificationMessage(input, readOwnVibeHints(deps.env))
     if (!message) return 0
     const tell = deps.tell ?? tellDevices
     await tell(deps.dataDir, message)
@@ -117,6 +149,7 @@ export interface VibeCommandDeps {
   harnessCommand?: string
   stdin: AsyncIterable<Buffer | string>
   tell?: (dataDir: string, message: { type: string } & Record<string, unknown>) => Promise<boolean>
+  env?: NodeJS.ProcessEnv
   out(line: string): void
   err(line: string): void
 }
@@ -184,6 +217,8 @@ export async function runVibeCommand(verb: string, json: boolean, deps: VibeComm
         dataDir: deps.dataDir,
         acts: () => vibeSkillAndHooksOn(deps.dataDir, deps.vibeHome),
         out: deps.out,
+        tell: deps.tell,
+        env: deps.env,
       })
     case 'notify-hook':
     case 'asked':
@@ -192,6 +227,7 @@ export async function runVibeCommand(verb: string, json: boolean, deps: VibeComm
         dataDir: deps.dataDir,
         acts: () => !vibeDisabled(deps.dataDir),
         tell: deps.tell,
+        env: deps.env,
       })
     case 'session-end':
       return runVibeSessionEnd({

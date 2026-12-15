@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readRemoved, readSetup } from './dialSkillFiles.js'
-import { runVibeCommand, vibeStartOutput } from './vibeCommand.js'
+import { readOwnVibeHints, runVibeCommand, vibeStartOutput } from './vibeCommand.js'
 import { vibeHooksInstalled, vibeHooksPath } from './vibeHooks.js'
 
 const temps: string[] = []
@@ -146,13 +146,14 @@ describe('runVibeCommand', () => {
       sent.push({ dataDir: dir, message })
       return true
     })
-    const run = (verb: string, payload: unknown) => runVibeCommand(verb, false, {
+    const run = (verb: string, payload: unknown, env: NodeJS.ProcessEnv = {}) => runVibeCommand(verb, false, {
       dataDir,
       platform: 'darwin',
       vibeHome,
       installed: () => true,
       stdin: stdinOf(payload),
       tell,
+      env,
       out: () => {},
       err: () => {},
     })
@@ -262,5 +263,47 @@ describe('runVibeCommand', () => {
     expect(err.some((line) => line.includes('already has a skill named dial'))).toBe(true)
     expect(readFileSync(join(vibeHome, 'skills', 'dial', 'SKILL.md'), 'utf8')).toBe('# My custom dial skill\n')
     expect(readFileSync(vibeHooksPath(vibeHome), 'utf8')).toContain('echo user')
+  })
+
+  it('extracts only safe terminal/multiplexer host hints from its own env and sends session_start to devices', async () => {
+    expect(readOwnVibeHints({
+      REX_SESSION: 'session:1',
+      REX_BLOCK: 'block:2',
+      TERM_PROGRAM: 'rex',
+      MISTRAL_API_KEY: 'secret-do-not-read',
+      BAD_CTRL: 'a\nb',
+    })).toEqual({
+      REX_SESSION: 'session:1',
+      REX_BLOCK: 'block:2',
+      TERM_PROGRAM: 'rex',
+    })
+    expect(readOwnVibeHints({ MISTRAL_API_KEY: 'secret' })).toBeUndefined()
+
+    const dataDir = tempDir()
+    const vibeHome = tempDir()
+    const sent: Array<Record<string, unknown>> = []
+    const tell = vi.fn(async (_dir: string, message: Record<string, unknown>) => { sent.push(message); return true })
+    expect(await runVibeCommand('enable', false, {
+      dataDir, platform: 'darwin', vibeHome, installed: () => true, stdin: stdinOf(''), out: () => {}, err: () => {},
+    })).toBe(0)
+    expect(await runVibeCommand('start', false, {
+      dataDir,
+      platform: 'darwin',
+      vibeHome,
+      installed: () => true,
+      stdin: stdinOf({ hook_event_name: 'session_start', session_id: 'b3eaf16a-e751-3066-ea4b-e37c803e55fa', parent_session_id: null, cwd: '/Users/dev/app' }),
+      tell,
+      env: { REX_SESSION: 'session:1', REX_BLOCK: 'block:2' },
+      out: () => {},
+      err: () => {},
+    })).toBe(0)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toEqual({
+      type: 'vibeEvent',
+      sessionId: 'b3eaf16a-e751-3066-ea4b-e37c803e55fa',
+      event: 'session_start',
+      cwd: '/Users/dev/app',
+      hints: { REX_SESSION: 'session:1', REX_BLOCK: 'block:2' },
+    })
   })
 })

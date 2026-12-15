@@ -9,7 +9,7 @@
  * notice there rings nothing and answers `not needed` (docs/plans/2026-11-30-notice-reply-design.md, "Clarify's turn").
  */
 import { lstatSync, readdirSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 import {
   MAX_VIBE_LOCK_BYTES, MAX_VIBE_META_BYTES, parseVibeLease, readRegularJsonFileSync, vibeSessionIdFromLockName, vibeSessionRoot,
 } from '../engines/vibe/session.js'
@@ -63,30 +63,38 @@ function asObject(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
-function activeVibeSessionInfo(vibeHome: string, sessionId: string): { subagent: boolean; cwd?: string } {
+function activeVibeSessionInfo(vibeHome: string, sessionId: string): { subagent: boolean; running: boolean; cwd?: string } {
   const dir = join(vibeSessionRoot(vibeHome), 'unified', sessionId)
   try {
     const info = lstatSync(dir)
-    if (!info.isDirectory() || info.isSymbolicLink()) return { subagent: false }
+    if (!info.isDirectory() || info.isSymbolicLink()) return { subagent: false, running: false }
   } catch {
-    return { subagent: false }
+    return { subagent: false, running: false }
   }
   const summary = asObject(readRegularJsonFileSync(join(dir, 'listing-summary.json'), MAX_VIBE_META_BYTES))
   const entry = asObject(summary?.entry)
   const identity = asObject(entry?.identity)
   const sessionObj = asObject(entry?.session)
+  const statusObj = asObject(sessionObj?.status)
   const metadata = asObject(entry?.metadata)
   const meta = asObject(readRegularJsonFileSync(join(dir, 'meta.json'), MAX_VIBE_META_BYTES))
   const openOpts = asObject(readRegularJsonFileSync(join(dir, 'open_options.json'), MAX_VIBE_LOCK_BYTES))
-  const subagent = identity?.kind === 'subagent'
-    || (typeof identity?.parent_session_id === 'string' && identity.parent_session_id.length > 0)
+  const hasParent = (typeof identity?.parent_session_id === 'string' && identity.parent_session_id.length > 0)
     || (typeof sessionObj?.parentSessionId === 'string' && sessionObj.parentSessionId.length > 0)
     || (typeof metadata?.parent_session_id === 'string' && metadata.parent_session_id.length > 0)
     || (typeof meta?.parent_session_id === 'string' && meta.parent_session_id.length > 0)
+  const subagent = identity?.kind === 'subagent' || (identity?.kind !== 'fork' && hasParent)
+  const running = statusObj?.type === 'running'
   const metaEnv = asObject(meta?.environment)
   const cwd = [metadata?.cwd, openOpts?.cwd, metaEnv?.working_directory, meta?.origin_directory]
     .find((v): v is string => typeof v === 'string' && v.length > 0)
-  return { subagent, cwd }
+  return { subagent, running, cwd }
+}
+
+function narrowRunning(candidates: readonly { sessionId: string; running: boolean }[]): string | undefined {
+  if (candidates.length === 1) return candidates[0].sessionId
+  const running = candidates.filter((item) => item.running)
+  return running.length === 1 ? running[0].sessionId : undefined
 }
 
 function detectVibeSessionId(vibeHome: string, cwd: string, alive: (pid: number) => boolean): string | undefined {
@@ -100,7 +108,7 @@ function detectVibeSessionId(vibeHome: string, cwd: string, alive: (pid: number)
     return undefined
   }
   const targetCwd = cwd ? resolve(cwd) : ''
-  const live: Array<{ sessionId: string; cwd?: string }> = []
+  const live: Array<{ sessionId: string; running: boolean; cwd?: string }> = []
   for (const entry of entries) {
     if (live.length >= 64) break
     if (!entry.isFile()) continue
@@ -111,14 +119,26 @@ function detectVibeSessionId(vibeHome: string, cwd: string, alive: (pid: number)
     if (!lease || !alive(lease.processId)) continue
     const info = activeVibeSessionInfo(vibeHome, sessionId)
     if (info.subagent) continue
-    live.push({ sessionId, cwd: info.cwd })
+    live.push({ sessionId, running: info.running, cwd: info.cwd })
   }
   if (live.length === 0) return undefined
   if (targetCwd) {
-    const matched = live.filter((item) => item.cwd && resolve(item.cwd) === targetCwd)
-    if (matched.length === 1) return matched[0].sessionId
+    const exact = live.filter((item) => item.cwd && resolve(item.cwd) === targetCwd)
+    if (exact.length > 0) {
+      const picked = narrowRunning(exact)
+      if (picked) return picked
+    } else {
+      const parents = live
+        .map((item) => ({ item, root: item.cwd ? resolve(item.cwd) : '' }))
+        .filter(({ root }) => root.length > 0 && targetCwd.startsWith(root.endsWith(sep) ? root : root + sep))
+      if (parents.length > 0) {
+        const deepest = Math.max(...parents.map(({ root }) => root.length))
+        const picked = narrowRunning(parents.filter(({ root }) => root.length === deepest).map(({ item }) => item))
+        if (picked) return picked
+      }
+    }
   }
-  return live.length === 1 ? live[0].sessionId : undefined
+  return narrowRunning(live)
 }
 
 /** Who calls, from this process's own environment and folder: nothing else of either leaves it. */

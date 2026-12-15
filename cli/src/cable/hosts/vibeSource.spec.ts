@@ -161,6 +161,17 @@ describe('parseVibeHookEvent', () => {
     expect(parseVibeHookEvent({ sessionId: 'ok-1', event: 'approval_requested', tool: 'bad\nname' })).toBeNull()
     expect(parseVibeHookEvent({ sessionId: 'ok-1', event: 'question_asked', summary: 'x'.repeat(201) })).toBeNull()
     expect(parseVibeHookEvent({ sessionId: 'ok-1', event: 'turn_failed', cwd: '/bad\x00path' })).toBeNull()
+    expect(parseVibeHookEvent({
+      sessionId: 'ok-1',
+      event: 'session_start',
+      hints: { REX_SESSION: 'session:1', REX_BLOCK: 'block:2' },
+    })).toEqual({
+      sessionId: 'ok-1',
+      event: 'session_start',
+      hints: { REX_SESSION: 'session:1', REX_BLOCK: 'block:2' },
+    })
+    expect(parseVibeHookEvent({ sessionId: 'ok-1', event: 'session_start', hints: { SECRET_KEY: 'no' } })).toBeNull()
+    expect(parseVibeHookEvent({ sessionId: 'ok-1', event: 'session_start', hints: { TERM_PROGRAM: 'bad\nval' } })).toBeNull()
   })
 })
 
@@ -250,9 +261,10 @@ describe('VibeSource', () => {
     source.stop()
   })
 
-  it('filters out child-* locks, subagent identity, non-null parent_session_id, archived, and stale/non-vibe PIDs', async () => {
+  it('filters out child-* locks, subagent identity, non-fork parent_session_id, archived, and stale/non-vibe PIDs while keeping forked top-level sessions', async () => {
     const vibeHome = tempVibeHome()
     const rootId = '33333333-3333-4333-8333-333333333331'
+    const forkId = '33333333-3333-4333-8333-333333333338'
     const childId = 'child-33333333-3333-4333-8333-333333333332'
     const subagentId = '33333333-3333-4333-8333-333333333333'
     const parentedId = '33333333-3333-4333-8333-333333333334'
@@ -261,6 +273,7 @@ describe('VibeSource', () => {
     const wrongExeId = '33333333-3333-4333-8333-333333333337'
 
     writeFixture(vibeHome, { id: rootId, pid: 40001, status: 'running', title: 'Root Session', desktop: true })
+    writeFixture(vibeHome, { id: forkId, pid: 40001, kind: 'fork', parentSessionId: rootId, status: 'idle', title: 'Forked Session', desktop: true })
     writeFixture(vibeHome, { id: childId, pid: 40001, lockName: `${childId}.lock.json`, desktop: true })
     writeFixture(vibeHome, { id: subagentId, pid: 40001, kind: 'subagent', parentSessionId: rootId, desktop: true })
     writeFixture(vibeHome, { id: parentedId, pid: 40001, kind: 'root', parentSessionId: rootId, desktop: true })
@@ -280,7 +293,7 @@ describe('VibeSource', () => {
     const source = new VibeSource(deps)
     await source.start()
 
-    expect(source.list().map((a) => a.sessionId)).toEqual([rootId])
+    expect(source.list().map((a) => a.sessionId)).toEqual([rootId, forkId])
     source.stop()
   })
 
@@ -376,6 +389,129 @@ describe('VibeSource', () => {
     const listed = source.list()
     expect(listed.map((a) => a.sessionId)).toEqual([id2])
     expect(listed[0].name).not.toBe('LEAKED')
+    source.stop()
+  })
+
+  it('discovers cloud Vibe Desktop sessions from code-cloud-cache, keeps active ones live and idle ones resting, and opens via cloud deep links', async () => {
+    const vibeHome = tempVibeHome()
+    const focusDesktop = vi.fn(async () => true)
+    const showDesktop = vi.fn(async () => 'ok' as const)
+    const { deps, watchers, flushTimers } = makeDeps(vibeHome, {
+      focusDesktop,
+      showDesktop,
+      cloud: {
+        watch: ['/Users/dev/Library/Application Support/le-chat-desktop'],
+        store: {
+          there: () => true,
+          read: () => ({
+            ok: true,
+            sessions: [
+              {
+                id: '01a27a0e-f724-753e-bcc9-f6c41c10b6ce',
+                projectId: '01a27a0e-98e3-735a-9dd4-51f7954cb8f6',
+                title: 'Cloud Active',
+                status: 'working',
+                updatedAt: 1700000010000,
+              },
+              {
+                id: '01a27622-e0c2-75b5-82fb-d4605d21e635',
+                projectId: '01a1da76-7261-719e-9356-c5f618af7283',
+                title: 'Cloud Waiting',
+                status: 'needs-you',
+                waitingOn: 'Approval needed',
+                updatedAt: 1700000009000,
+              },
+              {
+                id: '01a276c6-f351-768c-9ed9-7e450570548d',
+                projectId: '01a1da76-7261-719e-9356-c5f618af7283',
+                title: 'Cloud Idle',
+                status: 'idle',
+                updatedAt: 1700000008000,
+              },
+            ],
+          }),
+        },
+      },
+    })
+    const source = new VibeSource(deps)
+    await source.start()
+    expect(watchers).toHaveLength(3)
+
+    const listed = source.list()
+    expect(listed).toHaveLength(3)
+    const active = listed.find((a) => a.name === 'Cloud Active')!
+    const waiting = listed.find((a) => a.name === 'Cloud Waiting')!
+    const idle = listed.find((a) => a.name === 'Cloud Idle')!
+    expect(active).toMatchObject({ state: 'working', app: 'vibe', host: 'vibe' })
+    expect(active.resting).toBeUndefined()
+    expect(waiting).toMatchObject({ state: 'needs-you', app: 'vibe', host: 'vibe' })
+    expect(source.waitingOn(waiting.id)).toBe('Approval needed')
+    expect(idle).toMatchObject({ state: 'idle', resting: true, app: 'vibe', host: 'vibe' })
+    expect(source.voiceRefusal(active)).toBe('Type in Vibe for Desktop sessions.')
+
+    await source.focus(active)
+    expect(focusDesktop).toHaveBeenCalledWith(
+      'cloud:01a27a0e-98e3-735a-9dd4-51f7954cb8f6/01a27a0e-f724-753e-bcc9-f6c41c10b6ce',
+      active.id,
+    )
+    // Ignored files on the cloud watch do not trigger redundant work; sqlite-wal wakes it.
+    watchers[2].changed('Cookies')
+    watchers[2].changed('code-cloud-cache.sqlite-wal')
+    flushTimers()
+    source.stop()
+  })
+
+  it('enables voice control for Vibe CLI sessions in Rex, Ghostty, and hook-hinted panes, and refuses when busy or waiting', async () => {
+    const vibeHome = tempVibeHome()
+    const id = '66666666-6666-4666-8666-666666666666'
+    writeFixture(vibeHome, { id, pid: 70002, status: 'idle', title: 'Rex CLI', cwd: '/Users/dev/app' })
+    const rows: ProcessName[] = [
+      { pid: 70002, ppid: 70001, executable: '/Users/dev/.local/bin/vibe-app-server' },
+      { pid: 70001, ppid: 70000, executable: '/Users/dev/.local/bin/vibe' },
+      { pid: 70000, ppid: 1, executable: '/Users/dev/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex' },
+    ]
+    const typed: Array<{ target: VibeCliTarget; text: string; sessionId?: string }> = []
+    const { deps } = makeDeps(vibeHome, {
+      processes: async () => rows,
+      apps: async () => new Map([[70001, 'rex']]),
+      rexPanes: async () => [{
+        session: 'session:01a25765-f645-7d7d-b643-f2de0dc9c4e8',
+        window: 'window:01a25765-f678-7dda-8829-bbe910f303de',
+        block: 'block:01a25765-f646-71d8-ad98-94cd2459176b',
+        pid: 70001,
+      }],
+      canTypeCli: (target) => target.pane?.adapter === 'rex',
+      pinsCli: (target) => target.pane?.adapter === 'rex',
+      typeCli: async (target, text, atPrompt, sessionId) => {
+        expect(atPrompt()).toBe(true)
+        typed.push({ target, text, sessionId })
+        return true
+      },
+    })
+    const source = new VibeSource(deps)
+    await source.start()
+
+    const agent = source.list()[0]
+    expect(agent).toMatchObject({ app: 'rex', host: 'rex', state: 'idle' })
+    expect(source.paneOf(agent.id, 'rex')).toBe('session:01a25765-f645-7d7d-b643-f2de0dc9c4e8/block:01a25765-f646-71d8-ad98-94cd2459176b/70001')
+    expect(source.cliPids()).toEqual([70001])
+    expect(source.capabilities(agent)).toEqual({ status: true, voice: true, focus: true, answer: false })
+    expect(source.takesCard(agent)).toBe(true)
+    expect(source.voiceRefusal(agent)).toBeUndefined()
+
+    expect(await source.send(agent, 'run the test suite', 'plain')).toEqual({ ok: true })
+    expect(typed).toHaveLength(1)
+    expect(typed[0].text).toBe('run the test suite')
+    expect(typed[0].sessionId).toBeUndefined()
+
+    expect(await source.send(agent, 'yes proceed', 'card')).toEqual({ ok: true })
+    expect(typed[1].sessionId).toBe(id)
+
+    // Needs-you refuses voice so Enter never answers an approval prompt accidentally.
+    source.onHookEvent({ sessionId: id, event: 'approval_requested', tool: 'bash', summary: 'Run rm' })
+    const waitingRes = await source.send(source.list()[0], 'hello', 'plain')
+    expect(waitingRes.ok).toBe(false)
+    if (!waitingRes.ok) expect(waitingRes.reason).toContain('waiting for your answer')
     source.stop()
   })
 })

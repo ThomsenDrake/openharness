@@ -131,6 +131,9 @@ describe('vibe session readers', () => {
       archivedAt: null,
     })
     expect(isVibeSubagentSummary(summary!)).toBe(false)
+    expect(isVibeSubagentSummary({ identityKind: 'fork', parentSessionId: id })).toBe(false)
+    expect(isVibeSubagentSummary({ identityKind: 'subagent', parentSessionId: id })).toBe(true)
+    expect(isVibeSubagentSummary({ identityKind: 'root', parentSessionId: id })).toBe(true)
 
     const fallbackId = 'a1b2c3d4-0000-4000-8000-000000000002'
     const fallbackDir = join(vibeHome, 'logs', 'session', 'unified', fallbackId)

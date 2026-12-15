@@ -47,6 +47,7 @@ export const HARNESS_PATH_SETTINGS: Readonly<Record<string, 'path' | 'program'>>
   AMP_SESSIONS_DIR: 'path', AMP_STATE_DIR: 'path', DEVIN_CONFIG_PATH: 'path', ORI_CREDENTIALS_PATH: 'path',
   CLAUDE_CONFIG_DIR: 'path', PI_CODING_AGENT_DIR: 'path', PI_CODING_AGENT_SESSION_DIR: 'path', CURSOR_CONFIG_DIR: 'path',
   OPENCODE_CONFIG_DIR: 'path', OPENCODE_CONFIG: 'path', OPENCODE_DB: 'path', KILO_DB: 'path', HC_SOCKET: 'path',
+  VIBE_HOME: 'path',
   // The XDG folders: on Windows no OS's, but OpenCode, Kilo and the rest read them there too (config/env.ts).
   XDG_CONFIG_HOME: 'path', XDG_DATA_HOME: 'path', XDG_STATE_HOME: 'path', XDG_RUNTIME_DIR: 'path',
   // The daemon's own hand-offs and test files (leanEntry.ts, leanCoreEntry.ts, lib/machineNames.ts).
@@ -57,7 +58,7 @@ export const HARNESS_PATH_SETTINGS: Readonly<Record<string, 'path' | 'program'>>
   CLAUDE_PATH: 'program', CODEX_PATH: 'program', CURSOR_PATH: 'program', OPENCODE_PATH: 'program', PI_PATH: 'program',
   OMP_PATH: 'program', HERMES_PATH: 'program', COMMANDCODE_PATH: 'program', DEVIN_PATH: 'program', MUSE_PATH: 'program',
   AMP_PATH: 'program', KILO_PATH: 'program', GROK_PATH: 'program', COPILOT_PATH: 'program', OPENCLAW_PATH: 'program',
-  AGY_PATH: 'program', HARNESS_TUI_BIN: 'program', HARNESS_GRID_BIN: 'program', HARNESS_PTY_BIN: 'program',
+  AGY_PATH: 'program', VIBE_PATH: 'program', HARNESS_TUI_BIN: 'program', HARNESS_GRID_BIN: 'program', HARNESS_PTY_BIN: 'program',
   HARNESS_OPEN_BIN: 'program', HARNESS_CURSOR_BIN: 'program', HARNESS_VSCODE_BIN: 'program',
   HARNESS_ORCA_APP_BIN: 'program', HARNESS_CODEX_APP_BIN: 'program', HARNESS_VIEWER_BROWSER: 'program',
   CLAUDE_CODE_GIT_BASH_PATH: 'program', HARNESS_SERIAL_BIN: 'program',

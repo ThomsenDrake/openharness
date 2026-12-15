@@ -674,7 +674,7 @@ export function quotaHandler(report: (who: { engine: 'claude' | 'codex'; session
 }
 
 export const VIBE_EVENT_PER_SECOND = 10
-export const VIBE_EVENT_MAX_BYTES = 1024
+export const VIBE_EVENT_MAX_BYTES = 2048
 
 export function vibeEventHandler(report: (event: VibeHookEvent) => void): ListenerHandler {
   return {

@@ -19,7 +19,7 @@ import { DialLog } from '../cable/dialLog.js'
 import type { VoiceEnd } from '../cable/dialUsage.js'
 import { DIAL_USAGE_WRITE_MS, DialUsageFile } from '../cable/dialUsageFile.js'
 import { AppFilter, DIAL_BRINGS_MS, FRONT_SETTLE_MS } from '../cable/hosts/appFilter.js'
-import { claudeStoreRoots, vibeWatchRoots } from '../cable/hosts/appPlaces.js'
+import { claudeStoreRoots, vibeDesktopRoots, vibeWatchRoots } from '../cable/hosts/appPlaces.js'
 import type { CodexRunEnd } from '../cable/hosts/codexQueue.js'
 import type { ClaudeAppSession } from '../cable/hosts/claudeAppStore.js'
 import type { CodexAppRead, CodexAppThread } from '../cable/hosts/codexAppThreads.js'
@@ -825,7 +825,7 @@ afterEach(() => {
 /** What cli.js carries for Claude Code's marketplace, cut to its own file. */
 const CLAUDE_PLUGIN: ClaudePluginFiles = { files: { '.claude-plugin/marketplace.json': '{"name":"openharness"}\n' }, executable: [] }
 
-function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; vibeHome?: DevicesDeps['vibeHome'] | null; vibeProcesses?: DevicesDeps['vibeProcesses'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex'] } = {}) {
+function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; vibeHome?: DevicesDeps['vibeHome'] | null; vibeProcesses?: DevicesDeps['vibeProcesses'] | null; vibeCloudStore?: DevicesDeps['vibeCloudStore']; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex'] } = {}) {
   const core = over.core ?? fakeCore({ dataDir })
   const apps = over.orca ?? orca
   // None, and no read under way, unless the spec gives its own; null leaves the devices to read this computer's.
@@ -863,6 +863,7 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
     claudeAppStore: over.claudeAppStore,
     vibeHome: over.vibeHome ?? undefined,
     vibeProcesses: over.vibeProcesses === null ? undefined : over.vibeProcesses ?? (async () => []),
+    ...(over.vibeCloudStore !== undefined && { vibeCloudStore: over.vibeCloudStore }),
     watchStore: over.watchStore,
     transcribe: over.transcribe,
     // No Codex home and no ChatGPT app unless the spec gives its own: no spec reads the throwaway home's ~/.codex, or runs
@@ -18989,7 +18990,8 @@ describe("opencode's sessions, over its local server (docs/plans/2026-11-17-dial
   const claudeStore = posix.join(homedir(), 'Library', 'Application Support', 'Claude')
   const claudeStoreWatch = [[posix.join(claudeStore, 'claude-code-sessions'), claudeStore], expect.any(Function)]
   const vibeRoots = vibeWatchRoots(env.VIBE_HOME, homedir(), 'darwin')
-  const vibeStoreWatches = [[vibeRoots.active.watch, expect.any(Function)], [vibeRoots.unified.watch, expect.any(Function)]]
+  const vibeDesktopWatch = vibeDesktopRoots('darwin', process.env, homedir())[0].watch
+  const vibeStoreWatches = [[vibeRoots.active.watch, expect.any(Function)], [vibeRoots.unified.watch, expect.any(Function)], [vibeDesktopWatch, expect.any(Function)]]
   const host = () => seen.dial as unknown as DaemonCableHost
   /** A dial on the cable, on this computer's agents: no window. */
   const attach = (port: DevicesPort) => { seen.host.watching!(true); port.swarms(null) }
@@ -20034,7 +20036,8 @@ describe("the ChatGPT app's threads, from its metadata (docs/plans/2026-11-19-di
     await live()
     const chains = claudeStoreRoots('darwin', process.env, homedir()).map(({ watch }) => watch)
     const vibeChains = vibeWatchRoots(env.VIBE_HOME, homedir(), 'darwin')
-    expect(stored.calls).toEqual([...chains, vibeChains.active.watch, vibeChains.unified.watch, [CODEX_HOME]])
+    const vibeDesktop = vibeDesktopRoots('darwin', process.env, homedir())[0].watch
+    expect(stored.calls).toEqual([...chains, vibeChains.active.watch, vibeChains.unified.watch, vibeDesktop, [CODEX_HOME]])
     const watched = watchedFolders.calls.map(([folders]) => folders)
     for (const folders of stored.calls) expect(watched).not.toContainEqual(folders)
     seen.host.watching!(false)
@@ -29459,5 +29462,118 @@ describe('Mistral Vibe sessions (cable/hosts/vibeSource.ts)', () => {
     const { port } = start({ vibeHome, vibeProcesses: null, faults: ['fleet'] })
     attach(port)
     expect((await host().listAgentSnapshot()).agents.filter((a) => a.engine === 'vibe')).toEqual([])
+  })
+
+  it('lists cloud Vibe Desktop sessions, provides a built-in Vibe dial pet, and enables voice/scroll for Vibe CLI in Rex', async () => {
+    const vibeHome = mkdtempSync(join(tmpdir(), 'vibe-cloud-rex-devices-'))
+    onTestFinished(() => rmSync(vibeHome, { recursive: true, force: true }))
+    const VSCODE_CLI_ID = '01a25765-9999-4000-8000-000000000004'
+    writeSession(vibeHome, CLI_ID, 9202, 'idle', { desktop: false, title: 'Rex Vibe CLI' })
+    writeSession(vibeHome, VSCODE_CLI_ID, 9204, 'idle', { desktop: false, title: 'VSCode Vibe CLI' })
+    const listener = fakeListener()
+    const REX_SESSION = 'session:01a25765-f645-7d7d-b643-f2de0dc9c4e8'
+    const REX_BLOCK = 'block:01a25765-f646-71d8-ad98-94cd2459176b'
+    const REX_WINDOW = 'window:01a25765-f678-7dda-8829-bbe910f303de'
+    const rexRun = vi.fn(async (_bin: string, args: readonly string[]) => {
+      if (args[0] === 'block' && args[1] === 'call' && args.at(-1) === 'process') {
+        return { code: 0, stdout: JSON.stringify({ foreground: { pid: 9201 } }) }
+      }
+      return { code: 0, stdout: '{}' }
+    })
+    const { port } = start({
+      listen: listener.listen,
+      orca: { ...onMac, run: rexRun },
+      rex: async () => ({ state: 'adopted', path: '/opt/rex/rex', from: 'standard install location' }),
+      rexReads: {
+        layout: async () => [{ session: REX_SESSION, window: REX_WINDOW, block: REX_BLOCK, pid: 9201 }],
+        focused: async () => new Map(),
+      },
+      vibeHome,
+      faults: ['fleet'],
+      bundleId: async (appPath) =>
+        appPath.includes('Rex Server.app')
+          ? 'com.superlogical.rex.server'
+          : appPath.includes('Visual Studio Code.app')
+            ? 'com.microsoft.VSCode'
+            : undefined,
+      vibeProcesses: async () => [
+        { pid: 9202, ppid: 9201, executable: '/Users/dev/.local/bin/vibe-app-server' },
+        { pid: 9201, ppid: 9200, executable: '/Users/dev/.local/bin/vibe' },
+        { pid: 9200, ppid: 9199, executable: '/bin/zsh' },
+        { pid: 9199, ppid: 1, executable: join(homedir(), 'Library', 'Application Support', 'com.superlogical.rex', 'RexServer', 'Versions', 'Current', 'Rex Server.app', 'Contents', 'MacOS', 'rex') },
+        { pid: 9204, ppid: 9203, executable: '/Users/dev/.local/bin/vibe-app-server' },
+        { pid: 9203, ppid: 9205, executable: '/Users/dev/.local/bin/vibe' },
+        { pid: 9205, ppid: 9206, executable: '/bin/zsh' },
+        { pid: 9206, ppid: 1, executable: '/Applications/Visual Studio Code.app/Contents/MacOS/Electron' },
+      ],
+      vibeCloudStore: {
+        there: () => true,
+        read: () => ({
+          ok: true,
+          sessions: [{
+            id: '01a27a0e-f724-753e-bcc9-f6c41c10b6ce',
+            projectId: '01a27a0e-98e3-735a-9dd4-51f7954cb8f6',
+            title: 'Cloud Feature',
+            status: 'working',
+            updatedAt: 1700000020000,
+          }],
+        }),
+      },
+    })
+    // Record hook hints before scan so ptyOwner + paneFromHints run on the initial scan too.
+    const vibeEvent = (listener.given[0].handlers.vibeEvent as ListenerHandler).handle
+    vibeEvent({
+      type: 'vibeEvent',
+      sessionId: CLI_ID,
+      event: 'session_start',
+      hints: { REX_SESSION, REX_BLOCK },
+    }, new AbortController().signal)
+    attach(port)
+    // Built-in Mistral Vibe animated pet is mapped for the dial without polluting user pets.json.
+    const dialPets = seen.host.pets!()!
+    expect(dialPets.mapping()).toEqual({ all: null, engines: {} })
+    expect(dialPets.dialMapping().engines.vibe).toMatch(/^[0-9a-f]{16}$/)
+    expect((await dialPets.pack(dialPets.dialMapping().engines.vibe, 2)).subarray(0, 4).toString('latin1')).toBe('HPET')
+
+    await eventually(async () => {
+      const snap = await host().listAgentSnapshot()
+      expect(snap.agents.some((a) => a.name === 'Cloud Feature' && a.host === 'vibe')).toBe(true)
+      expect(snap.agents.some((a) => a.name === 'Rex Vibe CLI' && a.host === 'rex')).toBe(true)
+      expect(snap.agents.some((a) => a.name === 'VSCode Vibe CLI' && a.host === 'vscode')).toBe(true)
+    })
+    const snap = await host().listAgentSnapshot()
+    const appsSnap = await host().listAgentSnapshot({ apps: true })
+    expect(appsSnap.apps?.apps).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'vibe', count: 1 }),
+      expect.objectContaining({ id: 'rex', count: 1 }),
+      expect.objectContaining({ id: 'vscode', count: 1 }),
+    ]))
+    const cloudAgent = snap.agents.find((a) => a.name === 'Cloud Feature')!
+    const rexAgent = snap.agents.find((a) => a.name === 'Rex Vibe CLI')!
+    expect(rexAgent.caps).toContain('v')
+    expect(cloudAgent.caps).not.toContain('v')
+
+    // Cloud tap opens Vibe Desktop directly to the cloud session route.
+    await host().openAgent(cloudAgent.id)
+    await eventually(() => {
+      expect(rexRun).toHaveBeenCalledWith(
+        '/usr/bin/open',
+        ['-b', 'ai.mistral.lechat.desktop', 'lechat://app/code/01a27a0e-98e3-735a-9dd4-51f7954cb8f6/01a27a0e-f724-753e-bcc9-f6c41c10b6ce'],
+        expect.any(Number),
+      )
+    })
+
+    // Voice on Rex Vibe CLI sends text and Enter through Rex.
+    const sent = await host().sendTurn(rexAgent.id, 'check build status')
+    expect(sent).toEqual({ ok: true })
+    expect(rexRun).toHaveBeenCalledWith('/opt/rex/rex', ['send', '-s', REX_SESSION, '-b', REX_BLOCK, '--', 'check build status'], expect.any(Number))
+    expect(rexRun).toHaveBeenCalledWith('/opt/rex/rex', ['send-key', '-s', REX_SESSION, '-b', REX_BLOCK, 'enter'], expect.any(Number))
+
+    // Dial scroll routes to the Vibe CLI Rex block when Rex is in front.
+    listener.front('rex')
+    host().dialShows({}, { name: 'Rex Vibe CLI', app: 'rex' }, rexAgent.id)
+    host().scrolled('down', 0, 0)
+    host().scrolled('move', 16, 0)
+    host().scrolled('up', 0, 0)
   })
 })
